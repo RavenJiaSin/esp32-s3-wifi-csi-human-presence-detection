@@ -1,0 +1,31 @@
+{
+  "label": "readme-check-01",
+  "date": "2026-12-15",
+  "setup": {
+    "esp_idf_version": "v6.1.1",
+    "port": "COM12",
+    "flash_success": true
+  },
+  "network": {
+    "dhcp_and_gateway": true,
+    "gateway_echo_reply": true,
+    "channels": [
+      6
+    ],
+    "first_nine_second_bins_without_csi": [
+      2
+    ]
+  },
+  "replay": {
+    "capture_seconds": 60.0,
+    "valid_records": 2433,
+    "csi_array_lengths": {
+      "128": 2433
+    },
+    "valid_records_per_capture_second": 40.55,
+    "parse_failures": 0,
+    "missing_sequence_ids": 0,
+    "maximum_device_interval_microseconds": 3197347,
+    "device_time_bins_without_csi": 9
+  }
+}

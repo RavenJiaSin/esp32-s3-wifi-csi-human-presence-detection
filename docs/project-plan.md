@@ -1,5 +1,7 @@
 # ESP32-S3 Wi-Fi CSI 人體感測與身分辨識專案規劃
 
+這份文件記錄兩階段的研究設計。操作錄製工具請從 [README](../README.md) 開始，T01–T06 的實測結果見 [開發日誌](development-log.md)。
+
 ## 1. 專案概述
 
 本專案使用 ESP32-S3-MINI-1 擷取 Wi-Fi 通道狀態資訊（Channel State Information, CSI），在固定室內環境中研究無線訊號是否能用於人體感測。

@@ -1,214 +1,137 @@
 # ESP32-S3 Wi-Fi CSI Human Presence Detection
 
-## 專案構想
+這個專案擷取 ESP32-S3 與 2.4 GHz Wi-Fi 路由器之間的通道狀態資訊（CSI），用來研究固定房間中的人體存在偵測。第一階段要比較**無人、有人靜止、有人走動**，驗證 `Empty` 與 `Occupied` 能否跨採集時段區分。三位已知人員辨識是第二階段。
 
-本專案以一塊 ESP32-S3 與既有的 2.4 GHz Wi-Fi 路由器建立室內感測鏈路。ESP32-S3 對預設閘道送出 ICMP Echo Request，接收路由器的 Wi-Fi 封包時取得通道狀態資訊（CSI），再透過 USB Serial 傳給 Windows 電腦。電腦保存每筆原始序列資料，離線解析 I/Q、計算振幅並檢查資料品質。
+**目前 T01–T06 已完成，T07 待執行。** 開發板已能經 USB 輸出 CSI，電腦也能錄製、重播和畫圖。T06 是擷取鏈路的驗收，正式採集情境與標籤會在 T07 開始記錄。
 
-第一階段要驗證固定房間內 `Empty`／`Occupied` 的可分性，包含人體靜止與走動。後續採集會把無人、靜止及走動分開標記，並以獨立採集時段切分訓練與測試。三位已知人員辨識是第二階段，等存在偵測達到驗收門檻再評估。
+## 工作區導覽
 
-截至 2026-12-15，**T01–T06 已完成，T07 待執行**。目前已驗證編譯、燒錄、路由器回包、CSI 擷取與離線重播。人體存在偵測的可分性待 T07 採集後評估。
-
-| 工作區檔案 | 用途 |
+| 你要做的事 | 從哪裡開始 |
 | --- | --- |
-| [分階段專案規劃](ESP32-S3_WiFi_CSI_分階段專案規劃.md) | 專案範圍、實驗與階段驗收條件 |
-| [實作任務與進度紀錄](ESP32-S3_WiFi_CSI_實作任務與進度紀錄.md) | T01–T09 任務狀態、實測證據與本機路徑 |
-| [離線重播程式](T06_CSI/replay_csi.py) | 檢查原始檔雜湊、CSV 欄位、I/Q 陣列、序號與時間戳 |
-| [T06 統計](T06_CSI/csi-replay-summary.json) · [CSI 振幅時序圖](T06_CSI/csi-amplitude.png) | 首次 60 秒擷取的驗收結果 |
+| 設定開發板、開始錄製 | 往下看[用 CLI 設定與錄製](#用-cli-設定與錄製)。`recording/` 是日常工具，從 [CLI 入口](recording/cli.py)執行 `setup` 或 `record`，韌體程式與補丁也在這裡。 |
+| 填寫本機 COM 埠或 Wi-Fi | 將根目錄的 [config.example.toml](config.example.toml) 複製成 `config.toml`。這是各組員自己的設定檔，Git 會忽略。 |
+| 檢查自己錄到的資料 | `analysis/` 是可重複使用的離線工具。用[重播程式](analysis/replay_csi.py)檢查筆數、時間間隔與 CSI 振幅。 |
+| 查看之前的測試成果 | `validation/t06/` 有首次 **60 秒測試**的[統計](validation/t06/csi-replay-summary.json)與[振幅圖](validation/t06/csi-amplitude.png)。`validation/readme-smoke/` 有[依 README 從頭部署與錄製的驗證摘要](validation/readme-smoke/summary.json)。 |
+| 查安裝、手動燒錄或排錯 | [手動部署與排查](docs/deployment.md)包含實測硬體與軟體版本、ESP-IDF 安裝與韌體重建步驟。 |
+| 查專案規劃與進度 | [專案規劃](docs/project-plan.md)說明正式實驗與階段門檻，[開發日誌](docs/development-log.md)保留各任務的實測與決策。 |
 
-## 環境與硬體配置
+錄製時可將輸出存到專案下的 `captures/`，重播的圖和統計可寫到 `replay-results/`。這兩個資料夾會在使用時建立，Git 會忽略其內容。原始 CSI 紀錄會保留路由器的硬體位址。
 
-| 項目 | 已驗證配置 |
-| --- | --- |
-| 開發板與模組 | ESP32-S3-DevKitM-1 v1.0、ESP32-S3-MINI-1 v1.1 |
-| 晶片與 Flash | ESP32-S3 QFN56 revision v0.2、8 MB Flash |
-| USB 連線 | 板上的 **ESP32-S3 USB Port**、可傳輸資料的 USB 線、晶片內建 USB Serial/JTAG |
-| Windows 序列埠 | `COM12`，拔插驗證。硬體 ID `USB\VID_303A&PID_1001&MI_00`，驅動 `usbser.inf` |
-| 路由器 | 2.4 GHz 測試 Wi-Fi、WPA2-Personal、DHCP IPv4，閘道回應 ICMP Echo Request。本次實測使用頻道 6 |
-| 韌體工具 | Windows PowerShell 7、Git、ESP-IDF v6.1.1，目標 `esp32s3`。使用 Espressif Installation Manager（EIM）0.23.4 安裝 |
-| Python | 擷取使用 ESP-IDF 的 Python 虛擬環境和 `pyserial` 3.5。離線重播使用 Anaconda Python 3.12.7、NumPy 1.26.4、Matplotlib 3.9.2 |
-| Router CSI 範例 | Espressif `esp-csi` commit `8633d67152db2808f141cc1595970aa9cf406045` 的 `csi_recv_router` 測試副本 |
+## 用 CLI 設定與錄製
 
-部署時固定路由器、開發板及天線朝向。換電腦、USB 接孔或線材後用拔插重新確認 COM 編號。ESP32-S3-DevKitM-1 的板卡圖有標示原生 USB 與 USB-to-UART 接孔。 [Espressif 板卡與接孔說明](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitm-1/user_guide.html#description-of-components)
+以下以第一次接手的 Windows 組員為例。先確認取得的專案副本內有 `recording/cli.py` 與 `config.example.toml`，並準備 ESP32-S3 開發板、USB 資料線和測試用 2.4 GHz Wi-Fi。第一次部署依序做步驟 1–6。之後沿用相同的板子、COM 埠和 Wi-Fi，只要開好步驟 1 的 PowerShell 環境，就能從步驟 5 開始錄製。
 
-## 逐步部署
+### 步驟 1｜開啟 ESP-IDF PowerShell 並進入專案資料夾
 
-目前這台電腦已完成步驟 1–4，板上為 T05 的 Router CSI 韌體。重播既有 60 秒原始檔可直接從步驟 6 開始。
-
-### 1. 安裝並啟用 ESP-IDF
-
-在新電腦安裝 Git、Python 和 Espressif EIM，透過 EIM 選擇 ESP-IDF **v6.1.1** 與 **ESP32-S3** 工具鏈。選用純 ASCII 的 SDK 與韌體專案路徑。本機 SDK 位於 `%LOCALAPPDATA%\Espressif\ESP-IDF\v6.1.1\esp-idf`，工具位於 `C:\Espressif\tools`。 [Espressif EIM 安裝說明](https://docs.espressif.com/projects/idf-im-ui/en/latest/cli_installation.html)
-
-安裝完成後，開啟 EIM 產生的 ESP-IDF PowerShell 捷徑，或在本機新 PowerShell 載入已驗證的啟用腳本。其他電腦以安裝器產生的腳本路徑為準。從工作區開始時，可先保存工作區路徑給後續步驟使用。
-
-```powershell
-$workspace = (Get-Location).Path
-$env:PYTHONUTF8 = '1'
-. "$env:LOCALAPPDATA\Espressif\activate-esp-idf-v6.1.1.ps1\Microsoft.v6.1.1.PowerShell_profile.ps1"
-idf.py --version
-$projects = Join-Path $env:LOCALAPPDATA 'Espressif\projects'
-New-Item -ItemType Directory -Path $projects -Force | Out-Null
-```
-
-確認輸出為 `ESP-IDF v6.1.1`。`PYTHONUTF8` 套用到目前 PowerShell，可在含中文路徑的工作區使用 Python；實際韌體編譯在上述純 ASCII 目錄下進行。
-
-### 2. 確認 USB、COM 埠與基本燒錄
-
-1. 用資料線接板上的 ESP32-S3 USB Port。在裝置管理員查看「連接埠（COM 和 LPT）」，或執行下列 PnP 查詢。
-2. 拔線後確認該埠消失，插回同一接孔後確認它重新出現。將 `$port` 設為這次實際看到的 COM 編號。
-3. 新板初次部署先測 `hello_world`。燒錄會覆寫板上的應用程式，先確認原有韌體可覆寫。
-
-```powershell
-pnputil.exe /enum-devices /connected /class Ports
-$port = 'COM12'
-
-$hello = Join-Path $projects 'T04-hello-world'
-if (!(Test-Path -LiteralPath $hello)) {
-    Copy-Item -LiteralPath "$env:IDF_PATH\examples\get-started\hello_world" -Destination $hello -Recurse
-    @('CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y', 'CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y') |
-        Set-Content -LiteralPath (Join-Path $hello 'sdkconfig.defaults') -Encoding ascii
-}
-Set-Location -LiteralPath $hello
-idf.py set-target esp32s3
-idf.py build
-idf.py -p $port flash
-idf.py -p $port monitor
-```
-
-各命令成功後再執行下一行。Monitor 顯示 `Hello world!` 及晶片資訊即通過基本檢查，按 `Ctrl+]` 離開。範例會自行重啟並再次印出訊息。
-
-### 3. 準備 Router CSI 韌體
-
-本機已驗證的副本位於 `%LOCALAPPDATA%\Espressif\projects\T05-router-csi\csi_recv_router`。若該目錄已存在，使用其中已調整的程式，接著設定 Wi-Fi。全新部署時，先取出固定 commit 的官方原始碼並複製範例。 [固定版本的官方範例](https://github.com/espressif/esp-csi/tree/8633d67152db2808f141cc1595970aa9cf406045/examples/get-started/csi_recv_router)
-
-```powershell
-$t05 = Join-Path $projects 'T05-router-csi'
-$source = Join-Path $t05 'esp-csi'
-$router = Join-Path $t05 'csi_recv_router'
-if (!(Test-Path -LiteralPath $router)) {
-    New-Item -ItemType Directory -Path $t05 -Force | Out-Null
-    git init $source
-    git -C $source fetch --depth 1 https://github.com/espressif/esp-csi.git 8633d67152db2808f141cc1595970aa9cf406045
-    git -C $source checkout --detach FETCH_HEAD
-    Copy-Item -LiteralPath (Join-Path $source 'examples\get-started\csi_recv_router') -Destination $router -Recurse
-}
-Set-Location -LiteralPath $router
-```
-
-對新複製的範例做以下相容調整，再執行 `set-target`。已配置的本機副本已包含這些調整。
-
-1. 在 `sdkconfig.defaults` 移除舊的 `CONFIG_ESP32_WIFI_CSI_ENABLED`、`CONFIG_ESP_CONSOLE_UART`、`CONFIG_ESP_CONSOLE_UART_*` 與 `CONFIG_CONSOLE_UART_BAUDRATE` 設定。保留 `921600` 的 monitor 設定，加入下列三項。
-
-   ```text
-   CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-   CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-   CONFIG_ESP_WIFI_CSI_ENABLED=y
-   ```
-
-2. `esp_csi_gain_ctrl` 0.1.5 缺少 ESP-IDF 6.1 的 ESP32-S3 預編譯庫。本專案在本機副本移除 `main/idf_component.yml` 的 `esp_csi_gain_ctrl` 依賴，再從 `main/app_main.c` 移除同名標頭和 `CONFIG_FORCE_GAIN`／`CONFIG_GAIN_CONTROL` 定義。於 `wifi_csi_rx_cb()` 將從 `float compensate_gain = 1.0f;` 起至後面的 `#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 ...` 之前的增益區段替換為 `const float compensate_gain = 1.0f;`。將該 `#if` 分支印出的 `fft_gain, agc_gain` 參數改成 `0, 0`，以維持該分支的 CSV 欄位。保留 ESP32-S3 的陣列輸出與 `first_word` 欄位。 [Espressif 增益補償元件](https://components.espressif.com/components/espressif/esp_csi_gain_ctrl)
-3. 為了從韌體直接確認閘道真的有回包，在 `wifi_ping_router_start()` 前加入以下 `on_ping_success` 回呼，再把函式內的 `esp_ping_callbacks_t cbs = { 0 };` 換成 `esp_ping_callbacks_t cbs = { .on_ping_success = log_first_gateway_reply };`。
-
-   ```c
-   static void log_first_gateway_reply(esp_ping_handle_t handle, void *args)
-   {
-       (void)handle;
-       (void)args;
-       static bool logged;
-       if (!logged) {
-           logged = true;
-           ESP_LOGI(TAG, "T05: gateway ICMP echo reply received");
-       }
-   }
-   ```
-
-### 4. 設定 Wi-Fi、編譯、燒錄與驗收
-
-在 Router CSI 專案目錄設定 `esp32s3`。`set-target` 適用於全新副本或要變更晶片目標時，執行後再輸入 Wi-Fi 設定。對已配置的副本直接執行 `idf.py menuconfig` 修改 Wi-Fi。
-
-```powershell
-idf.py set-target esp32s3
-idf.py menuconfig
-```
-
-1. 在 `Example Connection Configuration` 啟用 Wi-Fi，填入 **2.4 GHz 測試 SSID 與密碼**，儲存後退出。`sdkconfig` 與韌體映像含有 Wi-Fi 設定，留在本機。
-2. 確認 COM 編號與電腦目前接上的板子一致，再依序編譯、燒錄和開啟 monitor。
+1. 從桌面或開始功能表開啟 ESP-IDF 安裝器建立的 `IDF_v6.1.1_Powershell`。如果電腦還未安裝 ESP-IDF，先照[安裝並啟用 ESP-IDF](docs/deployment.md#1-安裝並啟用-esp-idf)完成安裝。
+2. 在檔案總管打開包含 `README.md` 和 `config.example.toml` 的專案資料夾，從位址列複製完整路徑。把下面單引號裡的文字換成你複製的路徑，保留引號，再在同一個 PowerShell 視窗逐行執行。
 
    ```powershell
-   idf.py build
-   idf.py -p $port flash
-   idf.py -p $port monitor
+   Set-Location -LiteralPath '貼上你的專案資料夾完整路徑'
+   Get-Item .\recording\cli.py, .\config.example.toml
+   $env:PYTHONUTF8 = '1'
+   idf.py --version
+   git --version
+   $idfPython = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python.exe'
+   & $idfPython --version
    ```
 
-3. 開機日誌應先回報取得 DHCP IPv4 位址及閘道地址，再出現 `T05: gateway ICMP echo reply received`，接著持續顯示 `CSI_DATA`。在每列尾端可見帶引號的整數陣列，本機驗收時 `len` 為 `128`，與陣列長度相符。只取得 DHCP 位址時，先確認測試 AP 的閘道允許 ICMP Echo 回包。若無序列輸出，再核對 COM 埠及韌體是否選用 USB Serial/JTAG 主控台。
-4. 按 `Ctrl+]` 關閉 monitor，釋放 COM 埠給 60 秒擷取。
+3. 確認 `Get-Item` 找得到兩個檔案，`idf.py --version` 顯示 `ESP-IDF v6.1.1`，Git 與 Python 也各自顯示版本。後續命令都在這個視窗執行。如果另開視窗，重做本步驟以設定 `$idfPython`。
 
-### 5. 擷取 60 秒原始 CSI
+### 步驟 2｜接上開發板並確認 COM 埠
 
-以下命令在已啟用 ESP-IDF 的 PowerShell 執行。擷取程式直接保存收到的序列位元組，並另外記錄擷取時間、長度及 SHA-256，供重播核對。每次用不同時間戳命名，原始序列檔留在本機，因為紀錄含來源 AP 的硬體位址。
+1. 把 USB 資料線插在開發板的 **ESP32-S3 USB Port**，接到電腦。
+2. 在 Windows 開啟「裝置管理員」→「連接埠（COM 和 LPT）」，觀察插拔時哪個 COM 埠會消失、重新出現。記下編號，例如 `COM12`。每台電腦的編號可能不同。
+3. 關閉 Arduino IDE 的序列監視器或 `idf.py monitor`，讓 CLI 可以開啟該 COM 埠。
 
-```powershell
-$capture = Join-Path $projects 'T06-capture'
-$captureId = Get-Date -Format 'yyyyMMdd-HHmmss'
-New-Item -ItemType Directory -Path $capture -Force | Out-Null
-$rawLog = Join-Path $capture "csi-serial-$captureId.log"
-$metadata = Join-Path $capture "capture-$captureId.json"
-$idfPython = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python.exe'
-@'
-from datetime import datetime
-from hashlib import sha256
-import json
-from pathlib import Path
-import sys
-from time import monotonic
+### 步驟 3｜建立並填寫 `config.toml`
 
-import serial
-
-port_name, log_file, meta_file = sys.argv[1:]
-port = serial.Serial(baudrate=921600, timeout=0.04)
-port.port = port_name
-port.dtr = False
-port.rts = False
-log_path = Path(log_file)
-with port, log_path.open('xb') as raw:
-    port.reset_input_buffer()
-    started_at = datetime.now().astimezone().isoformat(timespec='seconds')
-    start = monotonic()
-    while monotonic() - start < 60:
-        raw.write(port.read(min(max(port.in_waiting, 1), 65536)))
-    duration = monotonic() - start
-
-data = log_path.read_bytes()
-if not data:
-    raise SystemExit(f'No serial data received on {port_name}')
-metadata = {'port': port_name, 'baud_setting': port.baudrate, 'start_local': started_at,
-            'capture_seconds': duration, 'bytes': len(data), 'sha256': sha256(data).hexdigest()}
-Path(meta_file).write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
-print(log_path)
-print(meta_file)
-'@ | & $idfPython - $port $rawLog $metadata
-```
-
-### 6. 離線重播、驗證與繪圖
-
-在另一個具備 NumPy 和 Matplotlib 的 Python 3.12 PowerShell 中，從工作區執行。若分析環境尚未安裝相依套件，可執行 `python -m pip install numpy==1.26.4 matplotlib==3.9.2`。以下以已保存的 T06 紀錄為例。重播新檔案時，替換前兩個輸入檔名，並指定新的輸出目錄以保留既有結果。
+在專案資料夾執行下列命令。已有 `config.toml` 時會直接開啟原檔。
 
 ```powershell
-$capture = Join-Path $env:LOCALAPPDATA 'Espressif\projects\T06-capture'
-python .\T06_CSI\replay_csi.py `
-    (Join-Path $capture 'csi-serial-20261215.log') `
-    (Join-Path $capture 'capture-20261215.json') `
-    .\T06_CSI
+if (!(Test-Path -LiteralPath .\config.toml)) {
+    Copy-Item .\config.example.toml .\config.toml
+}
+notepad .\config.toml
 ```
 
-重播會輸出 `csi-replay-summary.json` 與 `csi-amplitude.png`。有效封包率以有效列數除以電腦實際擷取秒數，最長間隔以相鄰有效列的裝置 `local_timestamp` 計算。序號缺口反映有效紀錄中缺少的範例 `id`，可能與解析錯誤列重疊。振幅取每組 I/Q 的 `sqrt(I² + Q²)`，圖中顯示由 0 起算的 I/Q 配對位置 8、20、44。 [ESP32-S3 的 CSI 陣列與子載波說明](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-guides/wifi-driver/wifi-vendor-features.html#wi-fi-channel-state-information)
+在記事本把以下三個欄位改成實際值，按 `Ctrl+S` 儲存後關閉記事本。網路使用 2.4 GHz WPA2-Personal，`ssid` 是 Wi-Fi 清單上顯示的完整名稱。
 
-## 開發日誌
+```toml
+[serial]
+port = "COM12"
 
-| 日期 | 任務 | 開發結果 |
+[wifi]
+ssid = "Your-2.4GHz-WiFi"
+password = "ReplaceWithActualPassword"
+```
+
+`config.toml` 與燒錄映像均含 Wi-Fi 設定。`config.toml` 已加入 `.gitignore`，每位組員在自己電腦上填寫即可。
+
+### 步驟 4｜首次部署或更換 Wi-Fi 時燒錄韌體
+
+如果板上已燒錄本專案的 Router CSI 韌體，且仍使用原先設定的 Wi-Fi，直接進到步驟 5。首次部署、變更 SSID 或密碼時，使用下列指令把設定編入韌體。此步驟會覆寫目前板上的應用程式，首次執行需要 Git 及網路下載官方範例。
+
+```powershell
+& $idfPython -m recording.cli setup
+```
+
+畫面會依序顯示準備官方範例、編譯和燒錄。首次編譯可能需要幾分鐘，詳細輸出寫在本機日誌。看到 `燒錄完成。可以執行 record。` 後再進到步驟 5。如果出現錯誤，先確認步驟 1 的版本、步驟 2 的 COM 埠，再查看錯誤訊息列出的本機日誌。建置目錄為 `%LOCALAPPDATA%\Espressif\projects\wifi-csi-cli\csi_recv_router`。
+
+### 步驟 5｜錄製一段 CSI
+
+1. 執行以下命令。`still-01` 是選填的場次標籤，會出現在檔名中，例如靜止情境的第一場。若不需要標籤，執行 `& $idfPython -m recording.cli record` 即可。
+
+   ```powershell
+   & $idfPython -m recording.cli record --label still-01
+   ```
+
+2. 顯示 `儲存資料夾：` 時，輸入完整路徑，或輸入 `.\captures` 在專案資料夾下建立 `captures/`，再按 Enter。資料夾不存在時，程式會嘗試建立。
+3. 顯示 `錄製秒數：` 時，輸入 `60` 並按 Enter，代表錄製 60 秒。
+4. 程式會顯示 `等待 COM12 的 CSI_DATA…`（COM 編號以你的設定為準）。確認收到有效資料後，才從 `10 秒後開始錄製` 倒數。這 10 秒可用來離開感測區或就位。畫面出現 `正在錄製至…` 時開始計算你輸入的錄製秒數。
+
+如果 **15 秒內沒收到有效 CSI**，程式會在倒數前結束。先確認設定檔的 COM 編號，關閉其他序列監視器，並確認板上是 Router CSI 韌體且原先設定的 Wi-Fi 可用。Wi-Fi 變更時，修改 `config.toml` 後回到步驟 4。
+
+### 步驟 6｜確認錄製結果
+
+畫面出現 `錄製完成。` 後，電腦會播放提示音。保留終端機顯示的 `正在錄製至…` 與 `擷取資訊：…` 兩個檔案路徑。兩者在同一資料夾，檔名的時間戳與場次標籤相同。
+
+| 檔案 | 如何使用 |
+| --- | --- |
+| `csi-serial-*.log` | 原始序列資料。保留原檔，重播時會檢查其雜湊。 |
+| `capture-*.json` | 擷取時間、時長、場次標籤、檔案雜湊與狀態。完整錄製的 `status` 為 `complete`。 |
+
+錄製中按 `Ctrl+C` 或發生序列埠讀取錯誤時，已寫入的內容會保留，擷取資訊會標記中斷或失敗。要檢查封包率或畫圖，拿同一場的兩個檔案執行[離線重播](#離線重播與繪圖)。
+
+若需要切換多份設定，可執行 `& $idfPython -m recording.cli --config '你的設定檔路徑.toml' record`。只負責錄製的電腦也可使用已安裝 `pyserial` 的 Python 3.11 以上版本，把命令中的 `& $idfPython` 換成 `python`。
+
+## 離線重播與繪圖
+
+1. 另開一個一般 PowerShell，用步驟 1 的 `Set-Location` 切到同一個專案資料夾。執行 `python --version`，確認是 Python 3.12。第一次執行以下命令，把分析套件裝到專案自己的 `.venv`。
+
+   ```powershell
+   python -m venv .venv
+   & .\.venv\Scripts\python.exe -m pip install numpy==1.26.4 matplotlib==3.9.2
+   ```
+
+2. 把步驟 6 顯示的兩個**完整路徑**分別貼到下方單引號中。最後一個參數是重播結果的資料夾。分析其他場次時可以改成新的資料夾名稱，保留前一次的結果。
+
+   ```powershell
+   $rawLog = '貼上正在錄製至所顯示的 .log 路徑'
+   $metaFile = '貼上擷取資訊所顯示的 .json 路徑'
+   & .\.venv\Scripts\python.exe -m analysis.replay_csi $rawLog $metaFile .\replay-results\still-01
+   ```
+
+成功後，輸出資料夾會有 `csi-replay-summary.json` 和 `csi-amplitude.png`。先看 `valid_records_per_capture_second`（每秒有效筆數）、`parse_failures`（解析失敗列數）及 `maximum_device_interval`（相鄰有效封包最長間隔）。錄製成功表示檔案已存妥，正式採集時還要用這三項檢查資料品質。
+
+T06 原始檔位於原測試電腦的 AppData。其他組員可先參考[既有 T06 統計](validation/t06/csi-replay-summary.json)，再用自己的錄製檔重播。
+
+## 正式實驗要做什麼
+
+| 任務 | 工作內容 | 何時進行 |
 | --- | --- | --- |
-| 2026-12-15 | T01–T02 環境盤點 | 確認 Windows 上既有工具，安裝 ESP-IDF v6.1.1 與 ESP32-S3 工具鏈，並以 `idf.py --version` 驗收。 |
-| 2026-12-15 | T03 硬體檢查 | 核對開發板與模組標示。拔插驗證 USB Serial/JTAG 對應 `COM12`，`esptool` 讀出晶片 revision v0.2。 |
-| 2026-12-15 | T04 最小燒錄 | 編譯並燒錄 `hello_world`，Bootloader、分割表與應用程式通過寫入雜湊校驗，擷取到兩次 `Hello world!`。 |
-| 2026-12-15 | T05 Router CSI | 調整 ESP-IDF 6.1 的增益補償相容問題，啟用原生 USB 主控台。板子連上頻道 6 並收到閘道回包，約 8 秒取得 872 筆有效 CSI，每筆 128 個 I/Q 整數。 |
-| 2026-12-15 | T06 60 秒擷取 | 保存 2,848,252 bytes 原始資料。重播得到 6,368 筆有效 CSI，106.13 筆／秒，解析成功率 99.97%，最長間隔 371.551 ms。1 處序號缺口涵蓋 4 個序號，2 列解析失敗。已產出第一張振幅時序圖。 |
+| **T07 訊號可行性** | 固定路由器與板子的位置，重複錄製無人、靜止、走動。每段加上場次和情境標籤，分開標記過渡段與穩定段，檢查靜止情境的差異能否重現。 | 下一項任務 |
+| **T08 正式採集與基準** | 按獨立採集時段切分資料，建立存在偵測基準。報告靜止召回率、移動召回率和無人誤報率。 | T07 取得可重現訊號後 |
+| **T09 三人身分辨識** | 控制位置及活動條件，評估三位已知人員能否跨場次區分。 | Phase 1 達到驗收門檻後 |
 
-下一階段 T07 會固定鏈路並重複採集無人、靜止和走動情境，驗證人在靜止時的訊號差異能否跨場次重現。各次採集的時間、條件與結果記在 [實作任務與進度紀錄](ESP32-S3_WiFi_CSI_實作任務與進度紀錄.md)。
+採集條件、進度與結果記在[開發日誌](docs/development-log.md)。完整試驗設計見[專案規劃](docs/project-plan.md)。

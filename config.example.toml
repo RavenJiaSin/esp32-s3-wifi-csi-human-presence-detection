@@ -1,0 +1,6 @@
+[serial]
+port = "COM12"
+
+[wifi]
+ssid = ""
+password = ""

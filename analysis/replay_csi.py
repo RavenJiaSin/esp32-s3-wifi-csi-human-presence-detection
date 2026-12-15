@@ -1,4 +1,4 @@
-"""Replay the ESP32-S3 csi_recv_router serial log and plot CSI amplitude."""
+"""Replay an ESP32-S3 Router CSI recording and plot its amplitude."""
 
 import argparse
 from collections import Counter
@@ -7,13 +7,6 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
-
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
-
 
 COLUMNS = (
     "type id mac rssi rate sig_mode mcs bandwidth smoothing not_sounding "
@@ -103,6 +96,12 @@ def packet_format(record):
 
 
 def draw_amplitudes(path, records, times, dominant_format):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
     selected = [(time, record) for time, record in zip(times, records)
                 if time is not None and packet_format(record) == dominant_format]
     indices = [index for index in PAIR_INDICES if index < dominant_format[-1] // 2]

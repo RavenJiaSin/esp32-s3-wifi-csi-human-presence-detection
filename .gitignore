@@ -9,12 +9,16 @@ sdkconfig.*.old
 *.map
 
 # Network settings and raw capture files
+/config.toml
 wifi.local.*
 .env
 .env.*
 *.log
 csi-serial-*
+capture-*.json
 T06-capture/
+/captures/
+/replay-results/
 
 # Python environments and caches
 .venv/

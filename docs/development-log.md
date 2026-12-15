@@ -1,8 +1,8 @@
 # ESP32-S3 Wi-Fi CSI 實作任務與進度紀錄
 
-更新日期 2026-12-15 ｜ 目前階段為開發環境與硬體確認
+更新日期 2026-12-15 ｜ T01–T06 已完成，T07 待執行
 
-對應原始文件 [ESP32-S3 Wi-Fi CSI 分階段專案規劃](ESP32-S3_WiFi_CSI_分階段專案規劃.md)。期末交付以固定房間的 `Empty` / `Occupied` 存在偵測為目標；三位已知人員辨識等 Phase 1 通過後再評估。每次先完成當前任務的驗收並留下紀錄，再進入依賴它的任務。
+對應原始文件 [ESP32-S3 Wi-Fi CSI 分階段專案規劃](project-plan.md)。期末交付以固定房間的 `Empty` / `Occupied` 存在偵測為目標，三位已知人員辨識等 Phase 1 通過後再評估。每次先完成當前任務的驗收並留下紀錄，再進入依賴它的任務。
 
 ## 本輪任務與驗收順序
 
@@ -42,16 +42,21 @@
 | 2026-12-15 | T06／原始擷取 | 16:35:53 起以 `COM12` 接收 60.00 秒，保留 2,848,252 bytes 未改寫的序列內容。擷取沿用 T05 韌體及 2.4 GHz 頻道 6，未套用選用的增益補償。 | 原始檔和擷取 metadata 保存在 `%LOCALAPPDATA%\Espressif\projects\T06-capture`。離線重播已核對 SHA-256 與檔案大小。 |
 | 2026-12-15 | T06／離線驗收 | 完整的 CSI 候選列共 6,370 列，6,368 列通過 CSV 欄位、I/Q 陣列、符號範圍與 `len` 檢查，解析成功率 99.97%，有效封包率 106.13 筆／秒。 | 兩列欄位數異常，另有 1 個未換行的結尾片段，單獨列計。圖表使用 6,368 筆同格式封包，繪製 3 組 I/Q 的振幅。 |
 | 2026-12-15 | T06／時序與序號 | 以 ESP32-S3 封包的 `local_timestamp` 計算相鄰有效紀錄間隔，最大為 371.551 ms（序號 `35429` → `35430`）。有效序號在 `36659` → `36664` 缺 4 個，包含一筆已辨認到序號的解析錯誤列。 | 缺口是範例輸出的 `id` 未出現在有效紀錄中的數量。解析錯誤列與序號缺口採不同口徑，兩者可能重疊。 |
+| 2026-12-15 | 錄製 CLI | 新增 `setup`、`record` 及本機 TOML 設定。以板上 T05 韌體實測 `COM12`，倒數後錄製 2.03 秒，離線重播得到 227 筆有效 CSI。 | 韌體編譯通過，錄製測試沿用板上的 T05 韌體。另驗證中斷與序列埠錯誤時會保留錄製資訊。 |
+| 2026-12-15 | README 首次部署複驗 | 用乾淨專案副本建立本機設定，沿用已安裝的 ESP-IDF v6.1.1。`setup` 重新取得範例、編譯並燒錄至 `COM12`。以 `record` 倒數 10 秒後錄製 60.00 秒，再用新建的 Python 3.12 `.venv` 重播與繪圖。 | 2,433 筆有效 CSI，每筆 128 個數值，解析失敗與序號缺口皆為 0。平均 40.55 筆／秒，最長相鄰有效封包間隔 3.197 秒。README 補上獨立分析環境與資料品質檢查。 |
+| 2026-12-15 | README 複驗／連線品質 | 補充測試確認板子透過 DHCP 取得位址，收到預設閘道的 ICMP Echo Reply，CSI 來自 2.4 GHz 頻道 6。前 9 個秒區間中，第 2 秒未收到有效 CSI。 | 本次 60 秒錄製也有 9 個裝置時間秒區間無有效 CSI。本輪完成部署與錄製流程驗證，採集品質結果另列於重播統計。 |
+
+README 首次部署的重播與閘道測試結果見[驗證摘要](../validation/readme-smoke/summary.json)。
 
 T04 的測試專案、編譯產物與日誌保存在 `%LOCALAPPDATA%\Espressif\projects\T04-hello-world`，使用純 ASCII 路徑供 Windows 工具鏈編譯。
 
 T05 的測試副本、編譯產物和驗收證據保存在 `%LOCALAPPDATA%\Espressif\projects\T05-router-csi\csi_recv_router`。Wi-Fi SSID 與密碼保存在本機設定與建置產物中，分享時使用已遮蔽的驗收樣本與統計。
 
-T06 交付 [離線統計](T06_CSI/csi-replay-summary.json)、[振幅時序圖](T06_CSI/csi-amplitude.png)與[重播程式](T06_CSI/replay_csi.py)。原始序列檔仍保留來源 AP 的硬體位址。從工作區重播時執行下列命令，無須開啟 COM 埠。圖中的 8、20、44 是從 0 起算的 I/Q 配對位置，振幅為 `sqrt(I² + Q²)`。
+T06 交付 [離線統計](../validation/t06/csi-replay-summary.json)、[振幅時序圖](../validation/t06/csi-amplitude.png)與[重播程式](../analysis/replay_csi.py)。原始序列檔仍保留來源 AP 的硬體位址。從專案根目錄重播時執行下列命令，無須開啟 COM 埠。圖中的 8、20、44 是從 0 起算的 I/Q 配對位置，振幅為 `sqrt(I² + Q²)`。
 
 ```powershell
 $capturePath = Join-Path $env:LOCALAPPDATA 'Espressif\projects\T06-capture'
-python T06_CSI/replay_csi.py (Join-Path $capturePath 'csi-serial-20261215.log') (Join-Path $capturePath 'capture-20261215.json') T06_CSI
+python -m analysis.replay_csi (Join-Path $capturePath 'csi-serial-20261215.log') (Join-Path $capturePath 'capture-20261215.json') .\replay-results\t06
 ```
 
 每次測試追加一列，填入日期、任務 ID、實際版本或設定、結果與證據路徑。若失敗，保留第一個錯誤及重試結果，例如「可編譯但無法開啟 COM 埠」，讓下一次直接從失敗點接續。

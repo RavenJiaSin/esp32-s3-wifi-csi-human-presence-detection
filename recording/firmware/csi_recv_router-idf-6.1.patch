@@ -1,0 +1,128 @@
+--- a/examples/get-started/csi_recv_router/sdkconfig.defaults
++++ b/examples/get-started/csi_recv_router/sdkconfig.defaults
+@@ -1,17 +1,12 @@
+ #
+ # Wi-Fi
+ #
+-CONFIG_ESP32_WIFI_CSI_ENABLED=y
+ CONFIG_ESP32_WIFI_AMPDU_TX_ENABLED=
+ CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM=128
+ 
+ #
+ # UART 
+ #
+-CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+-CONFIG_ESP_CONSOLE_UART=y
+-CONFIG_ESP_CONSOLE_UART_NUM=0
+-CONFIG_CONSOLE_UART_BAUDRATE=921600
+ 
+ CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+ 
+@@ -22,7 +17,6 @@
+ #
+ # Wi-Fi
+ #
+-CONFIG_ESP32_WIFI_CSI_ENABLED=y
+ CONFIG_ESP32_WIFI_AMPDU_TX_ENABLED=
+ CONFIG_ESP32_WIFI_AMPDU_RX_ENABLED=
+ 
+@@ -49,3 +43,8 @@
+ #
+ CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
+ CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=240
++
++# T05: use the native USB port on the ESP32-S3-DevKitM-1.
++CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
++CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
++CONFIG_ESP_WIFI_CSI_ENABLED=y
+--- a/examples/get-started/csi_recv_router/main/app_main.c
++++ b/examples/get-started/csi_recv_router/main/app_main.c
+@@ -33,17 +33,11 @@
+ #include "ping/ping_sock.h"
+ 
+ #include "protocol_examples_common.h"
+-#include "esp_csi_gain_ctrl.h"
+ 
+ #define CONFIG_SEND_FREQUENCY      100
+ #if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C61
+ #define CSI_FORCE_LLTF                      0
+ #endif
+-#define CONFIG_FORCE_GAIN                   0
+-
+-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
+-#define CONFIG_GAIN_CONTROL                 1
+-#endif
+ 
+ #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+ #define ESP_IF_WIFI_STA ESP_MAC_WIFI_STA
+@@ -64,26 +58,8 @@
+ 
+     const wifi_pkt_rx_ctrl_t *rx_ctrl = &info->rx_ctrl;
+     static int s_count = 0;
+-    float compensate_gain = 1.0f;
+-    static uint8_t agc_gain = 0;
+-    static int8_t fft_gain = 0;
+-#if CONFIG_GAIN_CONTROL
+-    static uint8_t agc_gain_baseline = 0;
+-    static int8_t fft_gain_baseline = 0;
+-    esp_csi_gain_ctrl_get_rx_gain(rx_ctrl, &agc_gain, &fft_gain);
+-    if (s_count < 100) {
+-        esp_csi_gain_ctrl_record_rx_gain(agc_gain, fft_gain);
+-    } else if (s_count == 100) {
+-        esp_csi_gain_ctrl_get_rx_gain_baseline(&agc_gain_baseline, &fft_gain_baseline);
+-#if CONFIG_FORCE_GAIN
+-        esp_csi_gain_ctrl_set_rx_force_gain(agc_gain_baseline, fft_gain_baseline);
+-        ESP_LOGI(TAG, "fft_force %d, agc_force %d", fft_gain_baseline, agc_gain_baseline);
+-#endif
+-    }
+-    esp_csi_gain_ctrl_get_gain_compensation(&compensate_gain, agc_gain, fft_gain);
+-    ESP_LOGD(TAG, "compensate_gain %f, agc_gain %d, fft_gain %d", compensate_gain, agc_gain, fft_gain);
+-#endif
+-
++    // T05: the registry gain library has no ESP-IDF 6.1 binary.
++    const float compensate_gain = 1.0f;
+ #if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
+     if (!s_count) {
+         ESP_LOGI(TAG, "================ CSI RECV ================");
+@@ -91,7 +67,7 @@
+     }
+     ets_printf("CSI_DATA,%d," MACSTR ",%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                s_count, MAC2STR(info->mac), rx_ctrl->rssi, rx_ctrl->rate,
+-               rx_ctrl->noise_floor, fft_gain, agc_gain, rx_ctrl->channel,
++               rx_ctrl->noise_floor, 0, 0, rx_ctrl->channel,
+                rx_ctrl->timestamp, rx_ctrl->sig_len, rx_ctrl->cur_bb_format);
+ #else
+     if (!s_count) {
+@@ -180,6 +156,16 @@
+     ESP_ERROR_CHECK(esp_wifi_set_csi(true));
+ }
+ 
++// T05: log one actual gateway echo reply for the hardware smoke test.
++static void log_first_gateway_reply(esp_ping_handle_t handle, void *args)
++{
++    static bool logged;
++    if (!logged) {
++        logged = true;
++        ESP_LOGI(TAG, "T05: gateway ICMP echo reply received");
++    }
++}
++
+ static esp_err_t wifi_ping_router_start()
+ {
+     static esp_ping_handle_t ping_handle = NULL;
+@@ -196,7 +182,7 @@
+     ping_config.target_addr.u_addr.ip4.addr = ip4_addr_get_u32(&local_ip.gw);
+     ping_config.target_addr.type = ESP_IPADDR_TYPE_V4;
+ 
+-    esp_ping_callbacks_t cbs = { 0 };
++    esp_ping_callbacks_t cbs = { .on_ping_success = log_first_gateway_reply };
+     esp_ping_new_session(&ping_config, &cbs, &ping_handle);
+     esp_ping_start(ping_handle);
+ 
+--- a/examples/get-started/csi_recv_router/main/idf_component.yml
++++ b/examples/get-started/csi_recv_router/main/idf_component.yml
+@@ -1,4 +1,3 @@
+ ## IDF Component Manager Manifest File
+ dependencies:
+   idf: ">=4.4.1"
+-  esp_csi_gain_ctrl: ">=0.1.4"
