@@ -1,0 +1,83 @@
+# ESP32-S3 Wi-Fi CSI 實作任務與進度紀錄
+
+更新日期 2026-12-15 ｜ 目前階段為開發環境與硬體確認
+
+對應原始文件 [ESP32-S3 Wi-Fi CSI 分階段專案規劃](ESP32-S3_WiFi_CSI_分階段專案規劃.md)。期末交付以固定房間的 `Empty` / `Occupied` 存在偵測為目標；三位已知人員辨識等 Phase 1 通過後再評估。每次先完成當前任務的驗收並留下紀錄，再進入依賴它的任務。
+
+## 本輪任務與驗收順序
+
+| ID | 狀態 | 任務 | 操作、驗收與應保留的證據 |
+| --- | --- | --- | --- |
+| T01 | 已完成 | 盤點目前 Windows 環境 | 確認 PowerShell、Git、Python、pip、目前 Shell 的 ESP-IDF 可用性與 COM 清單。實測結果見下方紀錄。 |
+| T02 | 已完成 | 安裝與啟用 ESP-IDF 開發環境 | 以 Espressif 安裝管理器安裝 ESP-IDF v6.1.1 與 ESP32-S3 工具。在新 PowerShell 載入啟用腳本，`idf.py --version` 回傳 `ESP-IDF v6.1.1`，結束碼 `0`。 |
+| T03 | 已完成 | 確認板型、USB 與 COM 埠 | 板身標示 `ESP32-S3-DevKitM-1 v1.0` 與 `ESP32-S3-MINI-1 v1.1`，實測晶片為 `ESP32-S3 (QFN56) revision v0.2`。目前使用板上的 ESP32-S3 USB 接孔，透過原生 USB Serial/JTAG 對應 `COM12`，已用拔插驗證。 |
+| T04 | 已完成 | 最小編譯、燒錄與開機測試 | ESP-IDF v6.1.1 的官方 `hello_world` 以 `esp32s3` target 編譯成功。經 `COM12` 燒錄，三個映像的寫入雜湊均通過校驗。序列埠紀錄包含兩次完整開機輸出。 |
+| T05 | 已完成 | 驗證官方 Router CSI 範例 | ESP-IDF v6.1.1 編譯後經 `COM12` 燒錄，成功連上 2.4 GHz 頻道 6 並取得 DHCP 位址，收到閘道 ICMP Echo Reply。約 8 秒的連續驗收期間收到 872 筆有效 `CSI_DATA`，每筆陣列包含 128 個元素。 |
+| T06 | 已完成 | 電腦端存檔與短時間重播 | `COM12` 擷取 60.00 秒原始序列資料。離線驗證取得 6,368 筆有效紀錄（106.13 筆／秒），每筆陣列長 128。最長相鄰有效紀錄間隔為 371.551 ms，發現 1 處序號缺口涵蓋 4 個序號、2 列解析失敗。已產出 CSI 振幅時序圖。 |
+
+**本輪完成點**為 T06。交付一份可重播的 CSI 紀錄、一張振幅時序圖，以及一份封包品質統計。60 秒是冒煙測試的起始長度，正式採集的最低有效封包率與容許中斷時間待量測後訂定。
+
+## 已執行的檢查
+
+| 日期 | 任務 | 結果 | 後續判定 |
+| --- | --- | --- | --- |
+| 2026-12-15 | T01／工具 | PowerShell 7.7.0、Git 2.56.0.windows.4、Python 3.12.7、pip 25.0.1 可執行。 | 目前 Python 來自 Anaconda；該環境尚未找到 `pyserial`，在 T06 處理。 |
+| 2026-12-15 | T01／ESP-IDF | 目前 Shell 找不到 `idf.py`、`esptool`，且 `IDF_PATH` 與 `IDF_TOOLS_PATH` 未設定。開始功能表的程式捷徑中也未找到 ESP-IDF 項目。 | T02 仍需確認是否有自訂位置的 ESP-IDF 安裝，或已有其他可啟用的環境。 |
+| 2026-12-15 | T01／序列埠 | Windows 回報 `COM3`、`COM5`、`COM6`、`COM7`、`COM9`、`COM10`。 | 開發板對應的 COM 埠待 T03 以拔插比對。 |
+| 2026-12-15 | T02／ESP-IDF | 目前 Shell 找不到 `idf.py`，程序、使用者及系統層級均未設定 `IDF_PATH`、`IDF_TOOLS_PATH` 或 `IDF_PYTHON_ENV_PATH`。已查 `C:\esp`、`C:\Espressif`、`C:\ProgramData\Espressif`、使用者的 `.espressif` 與 `esp` 路徑、專案所在課程目錄，以及桌面和開始功能表捷徑，未找到可啟用的 ESP-IDF。 | `idf.py --version` 尚未取得結果。查核涵蓋常見路徑與上述範圍，自訂安裝位置仍有可能。 |
+| 2026-12-15 | T02／Arduino IDE | 已確認 Arduino IDE 安裝於 `%LOCALAPPDATA%\Programs\Arduino IDE`，執行檔的產品版本為 `2.3.11.0`。Arduino 標準資料路徑 `%LOCALAPPDATA%\Arduino15\packages\esp32` 未見 ESP32 板卡套件。 | Arduino IDE 安裝已驗證。T02 需以可執行的 `idf.py --version` 驗收。 |
+| 2026-12-15 | T02／安裝與版本驗收 | 以官方 ESP-IDF Installation Manager 0.23.4 安裝 ESP-IDF v6.1.1，安裝目標為 `esp32s3`。SDK 位於 `%LOCALAPPDATA%\Espressif\ESP-IDF\v6.1.1\esp-idf`，啟用後的 `IDF_TOOLS_PATH` 為 `C:\Espressif\tools`。 | 從本工作區在新 PowerShell 執行 `idf.py --version`，實測輸出 `ESP-IDF v6.1.1`，結束碼 `0`。 |
+| 2026-12-15 | T03／拔插前基準 | Windows PnP 列出 `COM12`，硬體識別碼 `USB\VID_303A&PID_1001&MI_00`，驅動程式為 `usbser.inf`，狀態為 Started。其他現有 COM 埠使用 Bluetooth 序列驅動程式。 | `303A:1001` 對應 Espressif 原生 USB Serial/JTAG，由多款晶片共用。開發板及模組型號以實體標示確認，COM 埠以拔插結果確認。 |
+| 2026-12-15 | T03／USB 拔插驗收 | `16:00:47` 拔線後 `COM12` 與該 Espressif 介面同時消失。`16:00:53` 插回後兩者同時出現。其他 6 個 COM 埠全程未變。 | 確認目前的 USB 線可傳輸資料，板子經晶片內建的 USB Serial/JTAG 連線，Windows 指派 `COM12`。 |
+| 2026-12-15 | T03／晶片識別 | 用 ESP-IDF 內附 `esptool` v5.7.0，經 `COM12` 執行 `--no-stub chip-id`。自動偵測為 `ESP32-S3 (QFN56) (revision v0.2)`，結束碼為 `0`。 | 已驗證晶片系列和修訂版。此操作讀取晶片識別並重啟晶片，未寫入快閃記憶體。 |
+| 2026-12-15 | T03／屏蔽罩標示 | 使用者提供 `ESPRESSIF`、`ESP32-S3-MINI-1`、`FCC ID: 2AC7Z-ESPS3MINI1`、`IC: 21098-ESPS3MINI1`、`CMIIT ID: 2022DP6085`、`MCN8`。 | 確認為 Espressif `ESP32-S3-MINI-1` 模組，採模組上的 PCB 天線。`MCN8` 依實體字樣記錄。 |
+| 2026-12-15 | T03／板型與版本驗收 | 使用者補充板身標示 `ESP32-S3-DevKitM-1 v1.0` 與 `ESP32-S3-MINI-1 v1.1`。 | 板型及版本已記錄。依官方板卡接孔說明與 Windows 拔插結果，`COM12` 對應本次使用的 ESP32-S3 USB 接孔。 |
+| 2026-12-15 | T04／編譯 | 執行 `idf.py set-target esp32s3` 和 `idf.py build`。使用官方範例原始碼，設定 8 MB Flash 與原生 USB Serial/JTAG 主控台。 | 產出 `build/hello_world.bin`，150,400 bytes。編譯紀錄為 `build.log`。 |
+| 2026-12-15 | T04／燒錄 | 執行 `idf.py -p COM12 flash`。`esptool` 辨識晶片為 ESP32-S3 rev v0.2，USB 模式為 USB-Serial/JTAG，Flash 容量為 8 MB。 | Bootloader、分割表及應用程式各自通過雜湊校驗，燒錄結束碼為 `0`。紀錄為 `flash.log`。 |
+| 2026-12-15 | T04／開機驗收 | 以 Python 序列埠讀取 `COM12`，擷取到兩次 `Hello world!` 和兩次晶片資訊。範例序列輸出為 `This is esp32s3 chip with 2 CPU core(s), WiFi/BLE, silicon revision v0.2, 8MB external flash`。 | 已驗證應用程式在自動重啟後再次執行。紀錄為 `boot.log`。本輪停在 T04。 |
+| 2026-12-15 | T05／官方範例預編譯 | `esp-csi` commit `8633d67152db2808f141cc1595970aa9cf406045`，ESP-IDF v6.1.1，target `esp32s3`。測試副本設定原生 USB Serial/JTAG 主控台及 8 MB Flash，加入首筆閘道 ICMP 回包日誌。 | `esp_csi_gain_ctrl` 0.1.5 缺少 ESP-IDF 6.1 的 ESP32-S3 預編譯庫。測試副本停用該增益補償並通過預編譯，CSI 陣列保留驅動程式提供的數值。 |
+| 2026-12-15 | T05／編譯與燒錄 | 套用更正後的本機 Wi-Fi 設定，執行 `idf.py build` 與 `idf.py -p COM12 flash`。 | 編譯與燒錄結束碼均為 `0`，重啟後序列埠確認 `csi_recv_router` 開機。 |
+| 2026-12-15 | T05／Wi-Fi 與閘道驗收 | 裝置取得 DHCP IPv4 位址與預設閘道，CSI 回報 2.4 GHz 頻道 6。韌體的 Ping 成功回呼印出 `T05: gateway ICMP echo reply received`。 | 確認開發板本身收到閘道的 ICMP Echo Reply。 |
+| 2026-12-15 | T05／CSI 輸出驗收 | 自第一筆有效資料起，第 0 至 8 秒各有有效 `CSI_DATA`，共 872 筆，每筆均含 128 個數值且與 `len` 欄位相符。 | `verify-t05.json` 保存驗收統計，`sample-t05.csv` 保存含標頭的 3 筆完整陣列樣本，AP MAC 已遮蔽。T06 尚未開始。 |
+| 2026-12-15 | T06／原始擷取 | 16:35:53 起以 `COM12` 接收 60.00 秒，保留 2,848,252 bytes 未改寫的序列內容。擷取沿用 T05 韌體及 2.4 GHz 頻道 6，未套用選用的增益補償。 | 原始檔和擷取 metadata 保存在 `%LOCALAPPDATA%\Espressif\projects\T06-capture`。離線重播已核對 SHA-256 與檔案大小。 |
+| 2026-12-15 | T06／離線驗收 | 完整的 CSI 候選列共 6,370 列，6,368 列通過 CSV 欄位、I/Q 陣列、符號範圍與 `len` 檢查，解析成功率 99.97%，有效封包率 106.13 筆／秒。 | 兩列欄位數異常，另有 1 個未換行的結尾片段，單獨列計。圖表使用 6,368 筆同格式封包，繪製 3 組 I/Q 的振幅。 |
+| 2026-12-15 | T06／時序與序號 | 以 ESP32-S3 封包的 `local_timestamp` 計算相鄰有效紀錄間隔，最大為 371.551 ms（序號 `35429` → `35430`）。有效序號在 `36659` → `36664` 缺 4 個，包含一筆已辨認到序號的解析錯誤列。 | 缺口是範例輸出的 `id` 未出現在有效紀錄中的數量。解析錯誤列與序號缺口採不同口徑，兩者可能重疊。 |
+
+T04 的測試專案、編譯產物與日誌保存在 `%LOCALAPPDATA%\Espressif\projects\T04-hello-world`，使用純 ASCII 路徑供 Windows 工具鏈編譯。
+
+T05 的測試副本、編譯產物和驗收證據保存在 `%LOCALAPPDATA%\Espressif\projects\T05-router-csi\csi_recv_router`。Wi-Fi SSID 與密碼保存在本機設定與建置產物中，分享時使用已遮蔽的驗收樣本與統計。
+
+T06 交付 [離線統計](T06_CSI/csi-replay-summary.json)、[振幅時序圖](T06_CSI/csi-amplitude.png)與[重播程式](T06_CSI/replay_csi.py)。原始序列檔仍保留來源 AP 的硬體位址。從工作區重播時執行下列命令，無須開啟 COM 埠。圖中的 8、20、44 是從 0 起算的 I/Q 配對位置，振幅為 `sqrt(I² + Q²)`。
+
+```powershell
+$capturePath = Join-Path $env:LOCALAPPDATA 'Espressif\projects\T06-capture'
+python T06_CSI/replay_csi.py (Join-Path $capturePath 'csi-serial-20261215.log') (Join-Path $capturePath 'capture-20261215.json') T06_CSI
+```
+
+每次測試追加一列，填入日期、任務 ID、實際版本或設定、結果與證據路徑。若失敗，保留第一個錯誤及重試結果，例如「可編譯但無法開啟 COM 埠」，讓下一次直接從失敗點接續。
+
+### T02 PowerShell 啟用方式
+
+可使用桌面的 `IDF_v6.1.1_Powershell` 捷徑，或在新的 PowerShell 執行以下已驗證的命令。`PYTHONUTF8` 僅套用到目前終端機，設定後從含中文的工作區執行版本命令已通過，且首次驗證出現的 Unicode 提示已消失。
+
+```powershell
+$env:PYTHONUTF8 = '1'
+. "$env:LOCALAPPDATA\Espressif\activate-esp-idf-v6.1.1.ps1\Microsoft.v6.1.1.PowerShell_profile.ps1"
+idf.py --version
+```
+
+## 後續里程碑
+
+| ID | 啟動條件 | 可交付成果 |
+| --- | --- | --- |
+| T07 訊號可行性試驗 | T06 完成 | 固定板子與 AP 位置，重複採集無人、靜止、走動。標記進出場過渡段，檢查靜止時段是否可重現。 |
+| T08 正式採集與基準 | T07 得到可重現訊號 | 按獨立採集時段切分訓練與測試；同一時段的三種情境同組。建立簡單分類基準，交付靜止召回率、移動召回率、無人誤報率與混淆矩陣。正式測試前訂定驗收門檻。 |
+| T09 三位已知人員辨識 | T08 達到 Phase 1 門檻 | 控制三人的位置與活動條件，先做跨場次 A／B／C 三分類。陌生人拒判需另行採集與驗證。 |
+
+## 實作參考
+
+- [Espressif 官方 Router CSI 範例](https://github.com/espressif/esp-csi/tree/master/examples/get-started/csi_recv_router)
+- [ESP32-S3 Wi-Fi CSI 格式與設定說明](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-guides/wifi-driver/wifi-vendor-features.html#wi-fi-channel-state-information)
+- [Espressif USB Serial/JTAG 裝置識別方式](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/esptool/advanced-options.html)
+- [Espressif ESP32-S3-MINI-1／MINI-1U 模組資料表](https://documentation.espressif.com/esp32-s3-mini-1_mini-1u_datasheet_en.pdf#page=1)
+- [Espressif ESP32-S3-DevKitM-1 板卡與 USB 接孔說明](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitm-1/user_guide.html#description-of-components)

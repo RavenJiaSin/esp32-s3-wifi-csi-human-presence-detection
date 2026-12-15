@@ -1,0 +1,22 @@
+# Build products and local ESP-IDF configuration
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.*.old
+*.bin
+*.elf
+*.map
+
+# Network settings and raw capture files
+wifi.local.*
+.env
+.env.*
+*.log
+csi-serial-*
+T06-capture/
+
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
