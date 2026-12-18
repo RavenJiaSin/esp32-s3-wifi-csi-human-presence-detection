@@ -1,8 +1,8 @@
-# ESP32-S3 Wi-Fi CSI Human Presence Detection
+# ESP32-S3 Wi-Fi CSI Walking Detection
 
-這個專案擷取 ESP32-S3 與 2.4 GHz Wi-Fi 路由器之間的通道狀態資訊（CSI），用來研究固定房間中的人體存在偵測。第一階段要比較**無人、有人靜止、有人走動**，驗證 `Empty` 與 `Occupied` 能否跨採集時段區分。三位已知人員辨識是第二階段。
+這個專案用 ESP32-S3 擷取 2.4 GHz Wi-Fi 封包的訊號強度（RSSI）與通道狀態資訊（CSI），判斷固定房間內是否有人走動。最終目標是讓 ESP32 自行偵測走動、觸發攝影機錄影、在本機保存影片並通知電腦。分階段實作見[獨立監控任務](docs/standalone-monitoring-plan.md)。
 
-**目前 T01–T06 已完成，T07 已採集並分析三輪。** 走動段的振幅波動中位數在三輪中均最高。靜止與無人的差異方向跨輪不一致，T08 仍待 T07 複驗。詳見[開發日誌](docs/development-log.md)與[下一輪靜止複驗步驟](docs/t07-still-validation.md)。
+**目前 T01–T06 已完成，T07 已完成三輪走動可行性分析。** RSSI 相鄰差值在留一輪測試中判對 3/3 走動段及 3/3 空房段。另有 1/3 舊靜坐段被誤報為走動。現有 CLI 可錄製原始資料，走動判定已完成初步離線驗證。詳見[開發日誌](docs/development-log.md)及[走動採集指引](docs/t07-collection.md)。
 
 ## 工作區導覽
 
@@ -80,10 +80,10 @@ password = "ReplaceWithActualPassword"
 
 ### 步驟 5｜錄製一段 CSI
 
-1. 執行以下命令。`still-01` 是選填的場次標籤，會出現在檔名中，例如靜止情境的第一場。若不需要標籤，執行 `& $idfPython -m recording.cli record` 即可。
+1. 執行以下命令。`t07-walk-r01-move` 是選填的場次標籤，會出現在檔名中，代表走動驗證第一輪的走動段。若不需要標籤，執行 `& $idfPython -m recording.cli record` 即可。
 
    ```powershell
-   & $idfPython -m recording.cli record --label still-01
+   & $idfPython -m recording.cli record --label t07-walk-r01-move
    ```
 
 2. 顯示 `儲存資料夾：` 時，輸入完整路徑，或輸入 `.\captures` 在專案資料夾下建立 `captures/`，再按 Enter。資料夾不存在時，程式會嘗試建立。
@@ -119,7 +119,7 @@ password = "ReplaceWithActualPassword"
    ```powershell
    $rawLog = '貼上正在錄製至所顯示的 .log 路徑'
    $metaFile = '貼上擷取資訊所顯示的 .json 路徑'
-   & .\.venv\Scripts\python.exe -m analysis.replay_csi $rawLog $metaFile .\replay-results\still-01
+   & .\.venv\Scripts\python.exe -m analysis.replay_csi $rawLog $metaFile .\replay-results\t07-walk-r01-move
    ```
 
 成功後，輸出資料夾會有 `csi-replay-summary.json` 和 `csi-amplitude.png`。先看 `valid_records_per_capture_second`（每秒有效筆數）、`parse_failures`（解析失敗列數）及 `maximum_device_interval`（相鄰有效封包最長間隔）。錄製成功表示檔案已存妥，正式採集時還要用這三項檢查資料品質。
@@ -130,8 +130,8 @@ T06 原始檔位於原測試電腦的 AppData。其他組員可先參考[既有 
 
 | 任務 | 工作內容 | 何時進行 |
 | --- | --- | --- |
-| **T07 訊號可行性** | 固定路由器與板子的位置，重複錄製無人、靜止、走動。每段加上場次和情境標籤，分開標記過渡段與穩定段，檢查靜止情境的差異能否重現。 | 三輪採集與分析已完成，靜止與無人的差異待複驗 |
-| **T08 正式採集與基準** | 按獨立採集時段切分資料，建立存在偵測基準。報告靜止召回率、移動召回率和無人誤報率。 | T07 取得可重現訊號後 |
-| **T09 三人身分辨識** | 控制位置及活動條件，評估三位已知人員能否跨場次區分。 | Phase 1 達到驗收門檻後 |
+| **T07 訊號可行性** | 用既有三輪比較空房與走動，檢查同一特徵能否跨輪區分。 | 初步離線比較已完成 |
+| **T08 正式採集與基準** | 依[走動採集指引](docs/t07-collection.md)輪換空房與走動的錄製順序。按獨立採集時段切分訓練與測試，報告走動召回率與未走動時的誤報率。 | 待正式採集 |
+| **T09–T15 獨立監控** | 確認硬體、移植即時判定、驗證攝影機與本機錄影、實作電腦通知，最後測試斷開電腦後的運作。 | T09 硬體盤點已完成，現有板無 PSRAM，T10–T15 尚未開始 |
 
 採集條件、進度與結果記在[開發日誌](docs/development-log.md)。完整試驗設計見[專案規劃](docs/project-plan.md)。

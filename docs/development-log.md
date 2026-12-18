@@ -1,8 +1,8 @@
 # ESP32-S3 Wi-Fi CSI 實作任務與進度紀錄
 
-更新日期 2026-12-16 ｜ T01–T06 已完成，T07 三輪已採集及分析，靜止與無人待複驗
+更新日期 2026-12-18 ｜ T01–T06 已完成，T07 已完成初步離線驗證，T09 硬體盤點已完成
 
-對應原始文件 [ESP32-S3 Wi-Fi CSI 分階段專案規劃](project-plan.md)。期末交付以固定房間的 `Empty` / `Occupied` 存在偵測為目標，三位已知人員辨識等 Phase 1 通過後再評估。每次先完成當前任務的驗收並留下紀錄，再進入依賴它的任務。
+期末交付為固定房間內的走動觸發錄影。ESP32 偵測到走動後啟動攝影機，將影片存到本機並透過區網通知電腦。現有板已確認無 PSRAM，可繼續用於 CSI 測試。最終錄影板待選定，攝影機取像與 microSD 寫入尚待實測。實作順序與驗收條件見[獨立監控實作任務](standalone-monitoring-plan.md)。
 
 ## 本輪任務與驗收順序
 
@@ -85,7 +85,7 @@ idf.py --version
 
 走動段的振幅波動最高，無人與靜止段的波動分布有重疊。靜止段相對無人段的各配對振幅中位數，絕對差異的中位數為 6.32%（以各配對的合併中位數為尺度）。目前每種情境各一場，待以三輪獨立採集檢查這項差異能否重現。`still_01` 的檔名與 JSON 標籤不同，本次分析只採用上述三段。
 
-三輪錄製順序、標籤與操作步驟見 [T07 採集指引](t07-collection.md)。
+下一節記錄原三輪的實際錄製順序。目前的走動錄製步驟見 [T07 走動採集指引](t07-collection.md)。
 
 ## 2026-12-16｜T07 三輪採集結果
 
@@ -121,13 +121,63 @@ idf.py --version
 
 RSSI 相鄰變化三輪都是走動最大。空房與靜止的高低方向隨輪次變化，留輪測試也未呈現穩定的區分能力。三輪實際順序相同，因此複驗將輪換空房與靜止的順序，並量化兩者與當輪空房基準的 CSI 振幅剖面差異。操作與判讀方式見 [T07 靜止複驗](t07-still-validation.md)。完整統計與圖表位於本機 `replay-results/t07-rssi-csi-features/`。
 
+## 2026-12-18｜T07 改以走動偵測為目標
+
+專案改為判定房間內是否出現走動。空房錄製作為對照，既有靜坐段只用於觀察走動誤報。早先的[靜止複驗](t07-still-validation.md)保留為研究紀錄。
+
+以原三輪的空房及走動錄製重算 RSSI 相鄰絕對差值平均。依設備時間從第一筆起切完整且互不重疊的 2 秒視窗，每 100 ms 取主要封包格式中最後一筆 RSSI，剔除有缺值的視窗，每段取其餘視窗的中位數。每次留出一輪，用另外兩輪的空房場次中位數與走動場次中位數取中點為門檻，分數達門檻即判為走動。
+
+| 留出輪次 | 門檻（dB） | 空房段中位數（dB） | 走動段中位數（dB） | 空房／走動判定 | 靜坐段誤報 |
+| --- | ---: | ---: | ---: | --- | --- |
+| r01 | 0.342 | 0.105 | 0.526 | 兩段皆正確 | 有 |
+| r02 | 0.355 | 0.000 | 0.579 | 兩段皆正確 | 無 |
+| r03 | 0.303 | 0.211 | 0.579 | 兩段皆正確 | 無 |
+
+以錄製段判定，走動命中 3/3，空房誤報 0/3。若每 2 秒獨立判定，空房有 12/83 個視窗會觸發，走動有 81/87 個視窗會觸發。同一段內的視窗彼此相關，以上是離線基準。三輪都在相同配置下先錄空房再錄走動，正式採集要輪換順序並使用獨立時段。靜坐段有一次誤報，正式驗證應納入日常未走動情境，確認誤報率。
+
+## 2026-12-18｜T09 硬體盤點
+
+### 板型與 PSRAM 實測
+
+現有板為 `ESP32-S3-DevKitM-1 v1.0`，模組標示 `ESP32-S3-MINI-1 v1.1`。使用板上的原生 USB Serial/JTAG，從 `COM12` 以 Espressif 工具 v5.7.0 讀取 Flash 和晶片 eFuse。兩項命令均為唯讀，板上韌體無須重燒。
+
+| 檢查 | 實測結果 |
+| --- | --- |
+| `esptool --chip esp32s3 --port COM12 --no-stub flash-id` | ESP32-S3 QFN56 rev v0.2，晶片內建 8 MB Flash，Flash ID 讀到 8 MB、Quad SPI。 |
+| `espefuse --chip esp32s3 --port COM12 summary FLASH_CAP PSRAM_CAP PSRAM_CAP_3 PSRAM_VENDOR` | `FLASH_CAP = 8M`，`PSRAM_CAP = None`，`PSRAM_CAP_3 = False`，`PSRAM_VENDOR = None`。 |
+
+實測結果符合 **ESP32-S3-MINI-1-N8，8 MB Flash、無 PSRAM**。同系列的 `-N4R2` 則為 4 MB Flash、2 MB PSRAM。 [Espressif 模組資料表](https://documentation.espressif.com/esp32-s3-mini-1_mini-1u_datasheet_en.pdf#page=3)
+
+讀取 eFuse 後將板子重啟回原有韌體，確認 `COM12` 在 10 秒內輸出 681 列 `CSI_DATA`。
+
+### 相機與 microSD 腳位
+
+參考 J1、J3 排針，優先使用 GPIO1、2、4–18、21。此版本也可評估 J3 的 GPIO33–38、47。GPIO39–42 與外部 JTAG 訊號共用。預留 GPIO19/20 給原生 USB、GPIO43/44 給板載 USB-to-UART、GPIO48 給板載 RGB LED。避開開機綁定腳 GPIO0、3、45、46，以及與記憶體介面有關的 GPIO26。 [DevKitM-1 排針表](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitm-1/user_guide.html#header-block) [ESP32-S3 GPIO 指南](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html)
+
+以常見 8-bit DVP JPEG 相機模組及 SPI microSD 模組為假設，下列配置可同時分配 18 個互不重疊的 GPIO，並保留兩個選用相機控制腳。
+
+| 周邊 | 訊號 | DevKitM-1 GPIO |
+| --- | --- | --- |
+| 相機 DVP | D0–D7（依序） | 4、5、6、7、8、9、14、15 |
+| 相機時序 | XCLK、PCLK、VSYNC、HREF（依序） | 16、17、18、21 |
+| 相機 SCCB | SDA、SCL | 1、2 |
+| 相機選用控制 | PWDN、RESET | 38、47（若模組有引出並需要控制） |
+| microSD SPI2 | CS、MOSI、SCLK、MISO（依序） | 10、11、12、13 |
+
+這次完成的是排針與介面相容性盤點。現場相機及讀卡模組的完整型號、電壓和接頭腳序尚未確認，兩者尚未實際接線、取像或寫卡。接線前須核對模組供電、訊號電位及共地，並用實體模組驗證相機首幀和 SD 寫入。 [相機驅動腳位定義](https://github.com/espressif/esp32-camera/blob/master/driver/include/esp_camera.h) [ESP32-S3 SPI2 腳位](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/spi_master.html#gpio-matrix-and-io-mux)
+
+### 換板建議
+
+現有 DevKitM-1 可繼續作為 CSI 測試板。若手上已有適用的 JPEG 相機及 SPI 讀卡模組，現有板也可嘗試 CIF 或更低解析度的單張 JPEG 概念驗證。最終單板錄影原型**建議換成含 PSRAM、攝影機與 microSD 卡槽的 ESP32-S3 板**，例如 ESP32-S3-EYE v2.2（8 MB PSRAM、OV2640、microSD）。主要限制是現有板的影像緩衝空間。官方相機驅動在高於 CIF 的 JPEG 設定下需要 PSRAM，整合錄影效能仍以實測為準。 [Espressif 相機驅動說明](https://github.com/espressif/esp32-camera#important-to-remember) [ESP32-S3-EYE 板卡規格](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_eye.html)
+
 ## 後續里程碑
 
 | ID | 啟動條件 | 可交付成果 |
 | --- | --- | --- |
-| T07 訊號可行性試驗 | T06 完成 | 固定板子與 AP 位置，重複採集無人、靜止、走動。標記進出場過渡段，檢查靜止時段是否可重現。 |
-| T08 正式採集與基準 | T07 得到可重現訊號 | 按獨立採集時段切分訓練與測試；同一時段的三種情境同組。建立簡單分類基準，交付靜止召回率、移動召回率、無人誤報率與混淆矩陣。正式測試前訂定驗收門檻。 |
-| T09 三位已知人員辨識 | T08 達到 Phase 1 門檻 | 控制三人的位置與活動條件，先做跨場次 A／B／C 三分類。陌生人拒判需另行採集與驗證。 |
+| T07 訊號可行性試驗 | 已完成初步離線驗證 | 既有三輪的空房與走動比較、留輪門檻及誤報紀錄。 |
+| T08 正式採集與基準 | 待正式採集 | 以採集時段切分訓練與測試，先凍結門檻再測留出場次。報告走動召回率、未走動誤報率與混淆矩陣。操作見[走動採集指引](t07-collection.md)。 |
+| T09 硬體盤點 | 已完成 | COM12 實測確認 8 MB Flash、無 PSRAM；已整理相機和 microSD 共接的腳位配置及換板建議。 |
+| T10–T15 獨立監控 | 尚未開始 | 依[獨立監控實作任務](standalone-monitoring-plan.md)分開驗證即時判定、錄影與通知，再做整合。 |
 
 ## 實作參考
 
