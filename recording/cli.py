@@ -16,6 +16,7 @@ import tomllib
 
 from analysis.replay_csi import parse_record
 from recording.deploy import deploy
+from recording.walk import WALK_CAPTURE_SECONDS, WalkGuide
 
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.toml"
@@ -82,7 +83,7 @@ def countdown(port):
             read_chunk(port)
 
 
-def capture(port, directory, seconds, label):
+def capture(port, directory, seconds, label, guide=None):
     port.reset_input_buffer()
     started_at = datetime.now().astimezone()
     capture_id = started_at.strftime("%Y%m%d-%H%M%S-%f")
@@ -96,10 +97,17 @@ def capture(port, directory, seconds, label):
     status = "complete"
     error = None
     with raw_path.open("xb") as raw:
+        started_at = datetime.now().astimezone()
         start = monotonic()
         try:
-            while monotonic() - start < seconds:
+            if guide is not None:
+                guide.start()
+            elapsed = monotonic() - start
+            while elapsed < seconds:
+                if guide is not None:
+                    guide.update(elapsed)
                 raw.write(read_chunk(port))
+                elapsed = monotonic() - start
         except KeyboardInterrupt:
             status = "interrupted"
         except OSError as exc:
@@ -124,6 +132,8 @@ def capture(port, directory, seconds, label):
         "status": status,
         "label": label or None,
     }
+    if guide is not None:
+        metadata["walk_annotations"] = guide.finish()
     with meta_path.open("x", encoding="utf-8") as output:
         json.dump(metadata, output, ensure_ascii=False, indent=2)
         output.write("\n")
@@ -146,11 +156,6 @@ def play_completion_sound():
 
 
 def record(port_name, label):
-    try:
-        import serial
-    except ImportError as exc:
-        raise RuntimeError("請安裝 pyserial，或使用 ESP-IDF 的 Python 虛擬環境。") from exc
-
     destination = input("儲存資料夾：").strip().strip('"')
     if not destination:
         raise ValueError("請輸入儲存資料夾。")
@@ -161,6 +166,25 @@ def record(port_name, label):
         raise ValueError("錄製秒數必須為大於 0 的數值。") from exc
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("錄製秒數必須為大於 0 的有限數值。")
+    return record_session(port_name, directory, seconds, label)
+
+
+def record_walk(port_name, directory, label):
+    try:
+        import msvcrt
+    except ImportError as exc:
+        raise RuntimeError("走動標記需要 Windows 的互動式終端機。") from exc
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise RuntimeError("請在可接收空白鍵並顯示計時的 PowerShell 視窗執行。")
+    print(f"走動補錄 {WALK_CAPTURE_SECONDS} 秒。保持此視窗焦點，開始和停止走動時各輕按一次空白鍵。")
+    return record_session(port_name, directory, WALK_CAPTURE_SECONDS, label, WalkGuide(msvcrt))
+
+
+def record_session(port_name, directory, seconds, label, guide=None):
+    try:
+        import serial
+    except ImportError as exc:
+        raise RuntimeError("請安裝 pyserial，或使用 ESP-IDF 的 Python 虛擬環境。") from exc
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryFile(dir=directory) as writable:
         writable.write(b"\n")
@@ -174,7 +198,7 @@ def record(port_name, label):
         port.reset_input_buffer()
         wait_for_csi(port)
         countdown(port)
-        result = capture(port, directory, seconds, label)
+        result = capture(port, directory, seconds, label, guide)
     if result == 0:
         print("錄製完成。")
         play_completion_sound()
@@ -188,6 +212,10 @@ def main():
     commands.add_parser("setup", help="編譯並燒錄 ESP32-S3 的 Router CSI 韌體")
     record_parser = commands.add_parser("record", help="驗證 CSI 後倒數錄製")
     record_parser.add_argument("--label", default="", help="選填場次標籤，例如 still-01")
+    walk_parser = commands.add_parser("record-walk", help="按移交流程錄製並以空白鍵標記走動")
+    walk_parser.add_argument("--output", type=Path, default=Path("captures/handoff/source"),
+                             help="儲存資料夾，預設為 captures/handoff/source")
+    walk_parser.add_argument("--label", default="handoff-src-pass", help="選填場次標籤")
     args = parser.parse_args()
 
     try:
@@ -195,6 +223,8 @@ def main():
         if args.command == "setup":
             deploy(port, *validate_wifi(wifi))
             return 0
+        if args.command == "record-walk":
+            return record_walk(port, args.output.expanduser().resolve(), args.label)
         return record(port, args.label)
     except (OSError, ValueError, RuntimeError, EOFError) as exc:
         print(f"錯誤：{exc}", file=sys.stderr)
