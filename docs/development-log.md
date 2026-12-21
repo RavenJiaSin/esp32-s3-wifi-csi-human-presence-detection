@@ -1,6 +1,6 @@
 # ESP32-S3 Wi-Fi CSI 實作任務與進度紀錄
 
-更新日期 2026-12-21 ｜ T07 已完成初步離線驗證，T09 硬體盤點和移交前五段補錄已完成，T10 板上走動判定與監控網頁已在現有板實測，組員接手驗收待執行
+更新日期 2026-12-22 ｜ T07 已完成初步離線驗證，T09 硬體盤點和移交前五段補錄已完成，接手筆電部署與冒煙測試已通過，T10 板上走動判定、狀態燈與監控網頁已在現有板實測，接手換場地重測（site01）待執行
 
 期末交付為固定房間內的走動觸發錄影。ESP32 偵測到走動後啟動攝影機，將影片存到本機並透過區網通知電腦。現有板已確認無 PSRAM，可繼續用於 CSI 測試。最終錄影板待選定，攝影機取像與 microSD 寫入尚待實測。實作順序與驗收條件見[獨立監控實作任務](standalone-monitoring-plan.md)。
 
@@ -189,10 +189,122 @@ T08 的門檻尚未定案，觸發要接的硬體也未決定，因此這一步�
 | 開機到取得 IP | 約 3.8 秒，channel 3，AP RSSI −26 dBm |
 | 封包率 | 網頁開著每秒平均 113 個，關閉時 104 個，佇列丟棄 0 |
 | 走動事件 | 開機 8 秒出現 `walk_started`，之後的 `walk_stopped` 記錄持續 20 秒。API 回報的 GPIO33 狀態隨事件切換；燈號顏色與實際走動起訖未逐一對照 |
-| 網頁與 API | `/`、`/api/status` 正常；`csi-walk.local` 在 Windows 可解析。設定寫入後重開機仍保留；超出範圍或非數字的設定回 400 且不寫入 |
+| 網頁與 API | `/`、`/api/status` 正常。`csi-walk.local` 在接手筆電上時好時壞：PowerShell `Invoke-WebRequest` 曾成功，`curl`、`Resolve-DnsName` 與 2026-12-22 的重試逾時，直接用 IP 一律正常。設定寫入後重開機仍保留；超出範圍或非數字的設定回 400 且不寫入 |
 | 既有工具 | USB 的 `CSI_DATA` 可直接給 `detect`、`record` 使用，10 秒錄製可正常重播與判定 |
 
 韌體約 0.9 MB，預設的 1 MB 應用分割區只剩 11%，所以 `sdkconfig.defaults` 改用 single app large 分割表（1.5 MB，剩 40%），保留空間給之後的觸發硬體。尚未驗證的項目：拔掉 USB 只接電源時的長時間運作、Wi-Fi 斷線後自動重連，以及 GPIO33 實際接上負載。
+
+## 2026-12-22｜接手筆電環境與走動監控交接
+
+**接手筆電已能編譯、燒錄、錄製與跑完整測試，板上走動監控韌體可在家用路由器下運作。** 這一節整理換電腦時要對照的環境差異、已驗證的結果，以及還沒做的檢查。原筆電的設定見[手動部署與排查](deployment.md)，兩台的路徑與 COM 埠不同。
+
+### 接手筆電環境
+
+| 項目 | 本機實測（2026-12-22 重新核對） |
+| --- | --- |
+| 開發板連線 | 板上的 ESP32-S3 USB Port，原生 USB Serial/JTAG，對應 `COM3`（`USB\VID_303A&PID_1001&MI_00`）。另一個 UART 接孔的 CP2102N 驅動未安裝（裝置管理員錯誤碼 28），而且韌體主控台走 USB Serial/JTAG，UART 接孔收不到 `CSI_DATA`。 |
+| ESP-IDF | v6.1.1，以 winget 安裝的 EIM CLI 0.23.4 建置。SDK 在 `C:\esp\v6.1.1\esp-idf`，工具在 `C:\Espressif\tools`，安裝設定移到 `C:\Espressif\eim_config.toml`。 |
+| 啟用腳本 | `C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1`。與原筆電的 `%LOCALAPPDATA%\Espressif\activate-esp-idf-v6.1.1.ps1\…` 不同。 |
+| 擷取與燒錄 Python | ESP-IDF 內附 Python 3.11.15（`$idfPython`），含 `pyserial`，沒有 Matplotlib。 |
+| 分析 Python | 專案 `.venv`：Python 3.12.10、NumPy 1.26.4、Matplotlib 3.9.2、pyserial 3.5。`analysis.replay_csi` 要畫圖，需用 `.venv` 執行。 |
+| C 核心測試 | MSYS2 gcc 13.3.0，`C:\msys64\usr\bin\gcc.exe`。`tests/test_walk_core.py` 會自動找到它。 |
+| 終端機 | Windows PowerShell 5.1、Git 2.53.0。 |
+
+每開一個新的 PowerShell 都先執行下列命令。漏掉最後一行時，`& $idfPython …` 會出現「管線元素中 '&' 後面的運算式產生的物件無效」。
+
+```powershell
+. 'C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1'
+$env:PYTHONUTF8 = '1'
+$idfPython = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python.exe'
+idf.py --version
+```
+
+`config.toml` 只放在本機，不進版控，交接時也不傳。接手時注意三點：
+
+- `[serial]` 的 `port` 填本機實際 COM 埠，這台是 `COM3`。
+- `[wifi]` 只能有一組 `ssid`、`password`。重複的鍵會讓 `setup`、`setup-monitor` 停在「Cannot overwrite a value (at line N, column M)」。
+- 只能用 2.4 GHz WPA2-Personal。iPhone 熱點要開「最大化相容性」才會是 2.4 GHz WPA2；若 Windows 先前存過同名的 WPA3 設定檔，需先 `netsh wlan delete profile name="熱點名稱"` 再重新連線。
+
+驗證程式碼的命令如下，從專案根目錄執行。2026-12-22 共 27 個測試通過。
+
+```powershell
+& $idfPython -m unittest tests.test_walk_core tests.test_walk_detection tests.test_deploy_monitor
+```
+
+### 接手冒煙測試
+
+依[組員接手後重測](#組員接手後重測)第 1、2 步，2026-12-18 在接手筆電經 `COM3` 錄 60 秒的 `handoff-dst-smoke`，存在 `.\captures\handoff\receiver-smoke`。2026-12-22 用 `.venv` 重播核對結果如下。
+
+| 項目 | 結果 |
+| --- | --- |
+| 擷取狀態 | `complete`，60.00 秒，2,543,416 bytes，雜湊與 JSON 相符 |
+| 有效筆數 | 6,033 筆，100.55 筆／秒，CSI 陣列長度均為 128，頻道 3 |
+| 解析失敗與序號 | 解析失敗 0，序號缺口 0，末尾 1 個錄製停止時的不完整行 |
+| 最長封包間隔 | 1030.227 ms，與原場地五段補錄的約 1 秒一致 |
+
+本機沒有 USB 交付的 `handoff-src-pass` 原始檔，第 2 步中「重播來源檔並核對 8 組起訖」待取得交付包後補做。第 3 步 `receiver-site01` 四段尚未錄製。
+
+### 板上監控韌體：網路與網頁
+
+板子目前連家用路由器，頻道 3，DHCP 取得 `192.168.0.31`，AP RSSI 約 −20 至 −29 dBm，封包率約每秒 101 個。網頁與 API 由 ESP32 自己提供，`csi-walk.local` 是板子用 mDNS 廣播的名稱。這台 Windows 上 mDNS 解析常逾時，用 IP 開 `http://192.168.0.31/` 一律正常。IP 由路由器分配，換網路或租約到期可能改變，長期使用建議在路由器設定保留位址。
+
+`recording/web_load_test.py` 用來檢查網頁輪詢會不會干擾感測。它依序跑四個各 120 秒的階段：無 HTTP、1 個每秒輪詢的瀏覽器、5 個同時輪詢、再無 HTTP，同時從 USB 讀 `CSI_DATA` 逐窗判定。結果寫到 `captures/web-load-<時間>/`（不進版控）。執行前房間保持無人，`--delay` 預設 60 秒讓人離開。
+
+```powershell
+& $idfPython -m recording.web_load_test --host 192.168.0.31
+```
+
+2026-12-21 在手機熱點（iPhone，172.20.10.x 網段，頻道 6）下的結果：
+
+| 階段 | 輪詢數 | CSI／秒 | 走動視窗／完整視窗 | 分數中位數（dB） | HTTP 成功／失敗 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A1 | 0 | 102.6 | 35／57 | 0.84 | — |
+| B | 1 | 109.8 | 42／58 | 0.82 | 121／0 |
+| C | 5 | 142.9 | 38／54 | 0.79 | 599／2 |
+| A2 | 0 | 103.1 | 51／52 | 1.26 | — |
+
+佇列丟棄均為 0。輪詢讓封包率上升，但分數沒有跟著變高，前後兩段無 HTTP 的 A1、A2 反而差最多，**看不出網頁會干擾判定**。**手機熱點不適合 RSSI 走動判定。**無人時 61%–98% 的視窗仍被判為走動：熱點回報的 RSSI 以 2 dB 為一階在 −24、−26、−28、−29 之間跳動，常見的空房分數 1.263 dB 正好是 19 步中有 12 步跳 2 dB，遠高於 0.4 dB 門檻。這是發送端功率在變，不是人體造成的。家用路由器下的同樣測試未執行。若之後必須用熱點，可研究用 CSI 子載波形狀做正規化、抵消發送端功率變化，目前未實作。
+
+### 板上狀態燈
+
+GPIO48 的 RGB 燈改成「閃爍＝還沒準備好或有問題，恆亮＝正常運作」。規則在 `walk_core` 的 `walk_led_for()`，有 7 個主機端單元測試；`outputs.c` 依開機時間決定閃爍相位，`monitor.c` 的佇列等待從 200 ms 縮短為 50 ms，沒有封包時燈號仍能準時閃爍。
+
+| 燈號 | 狀態 |
+| --- | --- |
+| 藍色慢閃（0.5 秒亮／暗） | 開機正在連 Wi-Fi，或斷線後重連中 |
+| 白色慢閃 | 已連上 Wi-Fi，等待第一個判定視窗 |
+| 綠色恆亮 | 正常運作，沒有人走動 |
+| 紅色恆亮 | 有人走動。Wi-Fi 斷線時仍維持到走動結束，與 GPIO33 一致 |
+| 黃色快閃（0.2 秒亮／暗） | 已連上 Wi-Fi，但收不到可用封包（感測中斷） |
+
+2026-12-22 以 `setup-monitor` 燒錄，編譯無新警告。重開後 `/api/status` 回報已連線、走動中（旁邊有人）。燈號尚未逐項目視確認：按 RST 應看到藍色慢閃 → 白色慢閃 → 綠或紅；關掉路由器應先黃色快閃、再轉藍色慢閃。
+
+### 交接狀態與下一步
+
+分支 `feature/walk-monitor` 比 `main` 多三個 commit，都還沒推送：
+
+| Commit | 內容 |
+| --- | --- |
+| `d94edf4` | 錄製檔與即時序列輸入的 RSSI 走動判定（`analysis/walk_detection.py`、`detect`） |
+| `4a99c65` | 板上獨立判定韌體 `firmware/walk-monitor`：GPIO33 觸發、RGB 燈、區網監控網頁 |
+| `01739f7` | 網頁負載對感測影響的測試 `recording/web_load_test.py` |
+
+狀態燈改版與本節文件與上述 commit 分開提交。`feature/walk-detector` 停在 `d94edf4`，內容已包含在本分支。
+
+尚未驗證：
+
+- 狀態燈各模式的目視確認。
+- 只接 USB 電源、不接電腦的長時間運作，以及斷電後自動恢復。
+- Wi-Fi 斷線後自動重連，以及期間的燈號與 GPIO33。
+- GPIO33 實際接上負載。要接的硬體還沒決定。
+- 家用路由器下的網頁負載測試。
+
+接手後建議的順序：
+
+1. 依上方命令啟用環境、填好 `config.toml`，跑 27 個測試。
+2. 目視確認狀態燈，再拔掉電腦只接電源，觀察燈號與網頁狀態。
+3. 依[組員接手後重測](#組員接手後重測)第 3 步錄 `receiver-site01` 四段，用 `detect` 檢查 0.4 dB 通用門檻在新場地的漏報與誤報。
+4. 確認要觸發的硬體後，再決定 GPIO33 的接法與 T11–T15 的順序。
 
 ## 移交前補錄與接手驗收
 
@@ -232,6 +344,8 @@ T08 的門檻尚未定案，觸發要接的硬體也未決定，因此這一步�
 
 ### 組員接手後重測
 
+第 1 步與第 2 步的接手端冒煙測試已在 2026-12-18 完成，結果與接手筆電環境見[接手筆電環境與走動監控交接](#2026-12-22接手筆電環境與走動監控交接)。來源檔重播與第 3 步待執行。
+
 1. **新筆電部署。** 用交接的板子與 USB 線確認實際 COM 埠。核對 `idf.py --version`，建立本機設定。Wi-Fi 變更時依 [README 的 CLI 步驟](../README.md#用-cli-設定與錄製)執行 `setup`，確認收到 `CSI_DATA` 再錄製。
 2. **先核對錄製與重播。** 錄 60 秒，標籤用 `handoff-dst-smoke`，存到 `.\captures\handoff\receiver-smoke`。若原場地可用，沿用原 AP 和板子位置，只換筆電，方便定位序列埠或部署差異。重播核對 `.log` 與 `.json`、CSI 陣列長度、主要封包格式、有效封包率、解析失敗、序號缺口與最長封包間隔。另重播 USB 上的 `handoff-src-pass`，確認原始檔雜湊吻合，並在配對 JSON 核對 8 組走動起訖時間戳。
 3. **換場地或 AP 後重測走動。** 同一輪依下表錄製，存到 `.\captures\handoff\receiver-site01`。記下現場配置、頻道與走動起訖。先沿用原場地的特徵與門檻，檢查事件是否觸發、短暫經過是否漏掉、空房與未走動是否誤觸發。若要重新調門檻，用另一個採集時段驗收。
@@ -252,7 +366,7 @@ T08 的門檻尚未定案，觸發要接的硬體也未決定，因此這一步�
 | T07 訊號可行性試驗 | 已完成初步離線驗證 | 既有三輪的空房與走動比較、留輪門檻及誤報紀錄。 |
 | T08 正式採集與基準 | 原場地移交補錄已完成，待跨時段驗證 | 以採集時段切分訓練與測試，先凍結門檻再測留出場次。報告走動召回率、未走動誤報率與混淆矩陣。操作見[走動採集指引](t07-collection.md)。 |
 | T09 硬體盤點 | 已完成 | COM12 實測確認 8 MB Flash、無 PSRAM；已整理相機和 microSD 共接的腳位配置及換板建議。 |
-| T10 板上即時判定 | 現有板已實測，待 T08 門檻定案後重驗 | `firmware/walk-monitor` 在 ESP32 上判定走動，GPIO33 觸發、RGB 燈與區網監控網頁。C 核心與 Python 判定逐窗比對一致。 |
+| T10 板上即時判定 | 現有板已實測，待 T08 門檻定案後重驗；獨立供電、斷線重連未測 | `firmware/walk-monitor` 在 ESP32 上判定走動，GPIO33 觸發、狀態燈與區網監控網頁。C 核心與 Python 判定逐窗比對一致，網頁輪詢未見干擾判定。 |
 | T11–T15 錄影與通知 | 尚未開始 | 依[獨立監控實作任務](standalone-monitoring-plan.md)分開驗證錄影與通知，再與 T10 整合。 |
 
 ## 實作參考

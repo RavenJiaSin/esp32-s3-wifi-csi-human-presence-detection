@@ -13,6 +13,8 @@
 | Python | 擷取使用 ESP-IDF 的 Python 虛擬環境和 `pyserial` 3.5。離線重播使用 Anaconda Python 3.12.7、NumPy 1.26.4、Matplotlib 3.9.2 |
 | Router CSI 範例 | Espressif `esp-csi` commit `8633d67152db2808f141cc1595970aa9cf406045` 的 `csi_recv_router` 測試副本 |
 
+上表是原筆電的配置。接手筆電的 COM 埠為 `COM3`，ESP-IDF 位於 `C:\esp\v6.1.1\esp-idf`，啟用腳本也不同，見[接手筆電環境](development-log.md#接手筆電環境)。
+
 部署時固定路由器、開發板及天線朝向。換電腦、USB 接孔或線材後用拔插重新確認 COM 編號。ESP32-S3-DevKitM-1 的板卡圖有標示原生 USB 與 USB-to-UART 接孔。 [Espressif 板卡與接孔說明](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitm-1/user_guide.html#description-of-components)
 
 ## 逐步部署
