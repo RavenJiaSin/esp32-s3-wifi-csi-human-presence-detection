@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>走動感測</title>
+<style>
+:root {
+  --paper: #EEF1F3; --ink: #1C2A33; --soft: #5B6B76; --line: #CBD3D9;
+  --idle: #2E7D5B; --walking: #C8372D; --lost: #B7791F; --waiting: #6B7A86;
+  --state: var(--waiting);
+  font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
+  color: var(--ink); background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.55; font-size: 16px; }
+.num { font-variant-numeric: tabular-nums; }
+header {
+  background: var(--state); color: #fff; padding: 28px clamp(16px, 5vw, 48px) 24px;
+  transition: background-color .3s;
+}
+@media (prefers-reduced-motion: reduce) { header { transition: none; } }
+header h1 { margin: 0; font-size: clamp(40px, 9vw, 72px); line-height: 1.05; font-weight: 700; letter-spacing: .02em; }
+header p { margin: 10px 0 0; font-size: 15px; opacity: .92; }
+#offline { display: none; background: var(--ink); color: #fff; padding: 10px clamp(16px, 5vw, 48px); font-size: 15px; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px clamp(16px, 5vw, 48px) 48px; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+.hint { color: var(--soft); font-size: 14px; margin: 0 0 12px; }
+section { margin-top: 28px; }
+#chart { width: 100%; height: 180px; display: block; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--soft); margin-top: 8px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; gap: 0; } }
+ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+li { display: grid; grid-template-columns: 86px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+li time { color: var(--soft); }
+li b { font-weight: 600; }
+li.walk_started b { color: var(--walking); }
+li.sensing_lost b { color: var(--lost); }
+.empty { color: var(--soft); padding: 12px 0; border: 0; display: block; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 15px; }
+dt { color: var(--soft); }
+dd { margin: 0; }
+form { display: grid; gap: 14px; margin-top: 4px; }
+label { display: grid; gap: 4px; font-size: 15px; }
+label small { color: var(--soft); font-size: 13px; }
+input[type=number] { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 10em; background: #fff; color: var(--ink); }
+.check { display: flex; align-items: center; gap: 10px; }
+.check input { width: 20px; height: 20px; accent-color: var(--ink); }
+button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; justify-self: start; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid #3A7BD5; outline-offset: 2px; }
+#saved { font-size: 14px; color: var(--soft); min-height: 1.4em; margin: 0; }
+</style>
+</head>
+<body>
+<header id="band">
+  <h1 id="state">連線中</h1>
+  <p id="since" class="num">正在讀取板子狀態</p>
+</header>
+<div id="offline" role="alert">連不到板子。確認這台裝置和板子在同一個 Wi-Fi，頁面會自動重試。</div>
+<main>
+  <section>
+    <h2>最近 2 分鐘</h2>
+    <p class="hint">每根長條是一個 2 秒視窗的分數，越高代表 RSSI 跳動越多。超過虛線就判為走動。</p>
+    <svg id="chart" role="img" aria-label="最近 2 分鐘的走動分數"></svg>
+    <div class="legend">
+      <span><i style="background:var(--walking)"></i>走動</span>
+      <span><i style="background:var(--idle)"></i>未走動</span>
+      <span><i style="background:var(--line)"></i>資料不足</span>
+      <span id="threshold-label" class="num"></span>
+    </div>
+  </section>
+  <div class="cols">
+    <section>
+      <h2>事件</h2>
+      <p class="hint">最新的在最上面，最多保留 30 筆，重開機後清空。</p>
+      <ol id="events"><li class="empty">還沒有事件。</li></ol>
+    </section>
+    <div>
+      <section>
+        <h2>感測狀況</h2>
+        <dl class="num">
+          <dt>封包</dt><dd id="rate">–</dd>
+          <dt>RSSI</dt><dd id="rssi">–</dd>
+          <dt>觸發輸出</dt><dd id="trigger">–</dd>
+          <dt>Wi-Fi</dt><dd id="wifi">–</dd>
+          <dt>開機時間</dt><dd id="uptime">–</dd>
+        </dl>
+      </section>
+      <section>
+        <h2>設定</h2>
+        <form id="settings">
+          <label>走動門檻（dB）
+            <input type="number" name="threshold" min="0.05" max="5" step="0.01" required>
+            <small>預設 0.4，代表 2 秒內至少 8 次 1 dB 跳動。</small>
+          </label>
+          <label>停止判定
+            <input type="number" name="quiet" min="1" max="30" step="1" required>
+            <small id="quiet-hint">連續幾個 2 秒視窗未達門檻，才算停止走動。</small>
+          </label>
+          <label class="check"><input type="checkbox" name="trigger">走動時開啟觸發輸出</label>
+          <label class="check"><input type="checkbox" name="usb_csi">從 USB 輸出原始 CSI（錄製時需要）</label>
+          <button type="submit">儲存設定</button>
+          <p id="saved" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+const STATES = {
+  waiting: ["等待資料", "--waiting"], idle: ["沒有人走動", "--idle"],
+  walking: ["有人走動", "--walking"], no_sensing: ["感測中斷", "--lost"],
+};
+const EVENTS = {
+  walk_started: "開始走動", walk_stopped: "停止走動",
+  sensing_lost: "感測中斷", sensing_restored: "感測恢復",
+};
+const $ = id => document.getElementById(id);
+const form = $("settings");
+let formLoaded = false;
+
+function clock(e) {
+  if (e.time) return new Date(e.time * 1000).toLocaleTimeString("zh-TW", { hour12: false });
+  return `開機 ${Math.round(e.uptime_s)} 秒`;
+}
+
+function duration(s) {
+  return s >= 60 ? `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒` : `${Math.round(s)} 秒`;
+}
+
+function renderState(d) {
+  const [text, color] = STATES[d.state] || ["未知狀態", "--waiting"];
+  $("state").textContent = text;
+  document.documentElement.style.setProperty("--state", `var(${color})`);
+  const last = d.events[0];
+  let since = last ? `${EVENTS[last.type]}於 ${clock(last)}` : "開機後尚無事件";
+  if (d.state === "waiting") since = d.wifi.connected ? "正在收集前 100 個封包" : "正在連線 Wi-Fi";
+  $("since").textContent = since;
+  document.title = `${text}｜走動感測`;
+}
+
+function renderChart(d) {
+  const svg = $("chart");
+  const w = svg.clientWidth, h = svg.clientHeight, pad = 6;
+  const threshold = d.settings.threshold_db;
+  const top = Math.max(threshold * 2, ...d.windows.map(x => x.score || 0), 0.1);
+  const y = v => h - pad - (v / top) * (h - 2 * pad);
+  const slots = 60, bw = (w - 2 * pad) / slots;
+  const offset = slots - d.windows.length;
+  let parts = "";
+  d.windows.forEach((win, i) => {
+    const x = pad + (offset + i) * bw + 1;
+    if (win.score === null) {
+      parts += `<rect x="${x}" y="${h - pad - 6}" width="${bw - 2}" height="6" fill="#CBD3D9"/>`;
+    } else {
+      const fill = win.walking ? "#C8372D" : "#2E7D5B";
+      const yy = y(win.score);
+      parts += `<rect x="${x}" y="${yy}" width="${bw - 2}" height="${Math.max(h - pad - yy, 1)}" fill="${fill}"/>`;
+    }
+  });
+  const ty = y(threshold);
+  parts += `<line x1="${pad}" x2="${w - pad}" y1="${ty}" y2="${ty}" stroke="#1C2A33" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+  svg.innerHTML = parts;
+  $("threshold-label").textContent = `虛線：門檻 ${threshold} dB`;
+}
+
+function renderEvents(d) {
+  const list = $("events");
+  list.replaceChildren();
+  if (!d.events.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "還沒有事件。";
+    list.append(li);
+    return;
+  }
+  for (const e of d.events) {
+    const li = document.createElement("li");
+    li.className = e.type;
+    const t = document.createElement("time");
+    t.className = "num";
+    t.textContent = clock(e);
+    const text = document.createElement("span");
+    const b = document.createElement("b");
+    b.textContent = EVENTS[e.type] || e.type;
+    text.append(b);
+    if (e.type === "walk_stopped") text.append(`，持續 ${duration(e.duration_s)}`);
+    if (e.type === "walk_started") text.append(`，分數 ${e.score.toFixed(3)} dB`);
+    li.append(t, text);
+    list.append(li);
+  }
+}
+
+function renderStats(d) {
+  const s = d.sensing;
+  $("rate").textContent = `每秒 ${s.packets_per_s} 個${s.dropped ? `，已丟棄 ${s.dropped} 個` : ""}`;
+  $("rssi").textContent = s.packets_per_s ? `${s.last_rssi} dBm` : "–";
+  $("trigger").textContent = d.settings.trigger_enabled
+    ? `GPIO${d.trigger.gpio} ${d.trigger.active ? "高電位" : "低電位"}` : "已關閉";
+  $("wifi").textContent = d.wifi.connected
+    ? `${d.wifi.ssid}，頻道 ${d.wifi.channel}，${d.wifi.ap_rssi} dBm，${d.wifi.ip}` : "未連線";
+  $("uptime").textContent = duration(d.uptime_s);
+}
+
+function fillForm(settings) {
+  form.threshold.value = settings.threshold_db;
+  form.quiet.value = settings.quiet_windows;
+  form.trigger.checked = settings.trigger_enabled;
+  form.usb_csi.checked = settings.usb_csi;
+  quietHint();
+}
+
+function quietHint() {
+  const n = Number(form.quiet.value) || 0;
+  $("quiet-hint").textContent = `連續 ${n} 個 2 秒視窗（${n * 2} 秒）未達門檻，才算停止走動。`;
+}
+
+function render(d) {
+  $("offline").style.display = "none";
+  renderState(d);
+  renderChart(d);
+  renderEvents(d);
+  renderStats(d);
+  if (!formLoaded) { fillForm(d.settings); formLoaded = true; }
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+  } catch {
+    $("offline").style.display = "block";
+  }
+  setTimeout(poll, 1000);
+}
+
+form.quiet.addEventListener("input", quietHint);
+form.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const button = form.querySelector("button");
+  button.disabled = true;
+  $("saved").textContent = "儲存中";
+  const body = new URLSearchParams({
+    threshold: form.threshold.value, quiet: form.quiet.value,
+    trigger: form.trigger.checked ? 1 : 0, usb_csi: form.usb_csi.checked ? 1 : 0,
+  });
+  try {
+    const r = await fetch("/api/settings", { method: "POST", body });
+    if (!r.ok) throw new Error(await r.text());
+    const d = await r.json();
+    fillForm(d.settings);
+    render(d);
+    $("saved").textContent = "已儲存，重開機後也會保留。";
+  } catch (e) {
+    $("saved").textContent = `沒有儲存：${e.message || "連不到板子"}。門檻需在 0.05–5 dB，停止判定需在 1–30。`;
+  } finally {
+    button.disabled = false;
+  }
+});
+poll();
+</script>
+</body>
+</html>

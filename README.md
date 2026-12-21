@@ -12,6 +12,7 @@
 | 填寫本機 COM 埠或 Wi-Fi | 將根目錄的 [config.example.toml](config.example.toml) 複製成 `config.toml`。這是各組員自己的設定檔，Git 會忽略。 |
 | 檢查自己錄到的資料 | `analysis/` 是可重複使用的離線工具。用[重播程式](analysis/replay_csi.py)檢查筆數、時間間隔與 CSI 振幅。 |
 | 判定是否有人走動 | 用[走動判定](#走動判定)處理已錄好的檔案，或執行 `recording.cli detect` 即時判定。 |
+| 讓板子自己判定、觸發並用網頁監看 | 看[板上獨立判定與監控網頁](#板上獨立判定與監控網頁)。韌體原始碼在 `firmware/walk-monitor/`。 |
 | 查看之前的測試成果 | `validation/t06/` 有首次 **60 秒測試**的[統計](validation/t06/csi-replay-summary.json)與[振幅圖](validation/t06/csi-amplitude.png)。`validation/readme-smoke/` 有[依 README 從頭部署與錄製的驗證摘要](validation/readme-smoke/summary.json)。 |
 | 查安裝、手動燒錄或排錯 | [手動部署與排查](docs/deployment.md)包含實測硬體與軟體版本、ESP-IDF 安裝與韌體重建步驟。 |
 | 查專案規劃與進度 | [專案規劃](docs/project-plan.md)說明正式實驗與階段門檻，[開發日誌](docs/development-log.md)保留各任務的實測與決策。 |
@@ -146,6 +147,30 @@ T06 原始檔位於原測試電腦的 AppData。其他組員可先參考[既有 
 ```
 
 修改判定程式後，在專案資料夾執行 `& .\.venv\Scripts\python.exe -m unittest discover -s tests` 跑單元測試。
+
+## 板上獨立判定與監控網頁
+
+[走動監控韌體](firmware/walk-monitor/)把上面的走動判定移到 ESP32 上執行。板子接上任何 USB 電源就會自己連 Wi-Fi、對路由器發 100 Hz ping 並判定走動，不需要電腦。判定結果會：
+
+- **觸發輸出**：走動期間 GPIO33 輸出高電位，停止後回到低電位。要接什麼硬體還沒決定，先用這支腳位當通用觸發訊號。
+- **板上 RGB 燈**：藍色是 Wi-Fi 未連線，白色是等待前 100 個封包，綠色是沒有人走動，紅色是有人走動，黃色是感測中斷。
+- **監控網頁**：同一個 Wi-Fi 下用瀏覽器開 `http://csi-walk.local/`；若裝置不支援 `.local` 名稱，改用路由器分配的 IP。網頁顯示目前狀態、最近 2 分鐘的分數、事件紀錄與封包率，也能修改門檻、停止判定的視窗數、觸發輸出與 USB CSI 輸出。設定存在板上，重開機後保留。
+
+板上判定與 `analysis.walk_detection` 使用同一套規則：2 秒視窗、100 ms 取樣、預設門檻 0.4 dB。事件規則如下：
+
+- 任一完整視窗達門檻即開始走動。
+- 連續 3 個完整視窗（6 秒）未達門檻才算停止。
+- 連續 2 個視窗資料不足，或 5 秒沒有封包，判為感測中斷；下一個完整視窗恢復判定。
+
+燒錄方式與步驟 4 相同，在步驟 1 的 ESP-IDF PowerShell 執行。此指令會覆寫板上的 Router CSI 錄製韌體，Wi-Fi 設定同樣讀自 `config.toml`，只寫入本機建置目錄 `%LOCALAPPDATA%\Espressif\projects\wifi-csi-cli\walk-monitor`，不會進到專案資料夾。
+
+```powershell
+& $idfPython -m recording.cli setup-monitor
+```
+
+這個韌體預設仍從 USB 輸出與錄製韌體相同格式的 `CSI_DATA`，所以 `record`、`record-walk` 與 `detect` 照常可用。要改回純錄製韌體時再執行一次 `setup`。
+
+修改判定核心 `firmware/walk-monitor/components/walk_core/` 後，執行單元測試。測試會用本機 gcc（PATH 上的 `gcc`、MSYS2 的 `C:\msys64\usr\bin\gcc.exe`，或環境變數 `WALK_CC` 指定的編譯器）編譯 C 核心，並與 Python 判定逐窗比對，包含 `captures/` 內所有錄製檔；找不到 gcc 時這些測試會略過。
 
 ## 正式實驗要做什麼
 

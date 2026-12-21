@@ -1,0 +1,38 @@
+menu "Walk monitor"
+
+    config WALK_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            2.4 GHz network to join. recording.cli setup-monitor fills this in from config.toml.
+
+    config WALK_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config WALK_HOSTNAME
+        string "mDNS host name"
+        default "csi-walk"
+        help
+            The web page is served at http://<name>.local/.
+
+    config WALK_TRIGGER_GPIO
+        int "Trigger output GPIO"
+        range 0 48
+        default 33
+        help
+            Driven high while walking, when the trigger is enabled. GPIO33 is free of the
+            camera and microSD pins planned in T09.
+
+    config WALK_LED_GPIO
+        int "On-board RGB LED GPIO"
+        range -1 48
+        default 48
+        help
+            WS2812 LED of the ESP32-S3-DevKitM-1. -1 disables it.
+
+    config WALK_TIMEZONE
+        string "POSIX time zone for event times"
+        default "CST-8"
+
+endmenu

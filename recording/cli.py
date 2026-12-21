@@ -16,7 +16,7 @@ import tomllib
 
 from analysis.replay_csi import parse_record
 from analysis.walk_detection import DEFAULT_THRESHOLD_DB, LiveDetector, describe
-from recording.deploy import deploy
+from recording.deploy import deploy, deploy_monitor
 from recording.walk import WALK_CAPTURE_SECONDS, WalkGuide
 
 
@@ -227,6 +227,8 @@ def main():
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="設定檔路徑")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup", help="編譯並燒錄 ESP32-S3 的 Router CSI 韌體")
+    commands.add_parser("setup-monitor",
+                        help="編譯並燒錄獨立運作的走動監控韌體（板上判定、觸發輸出與網頁）")
     record_parser = commands.add_parser("record", help="驗證 CSI 後倒數錄製")
     record_parser.add_argument("--label", default="", help="選填場次標籤，例如 still-01")
     walk_parser = commands.add_parser("record-walk", help="按移交流程錄製並以空白鍵標記走動")
@@ -242,6 +244,9 @@ def main():
         port, wifi = read_config(args.config)
         if args.command == "setup":
             deploy(port, *validate_wifi(wifi))
+            return 0
+        if args.command == "setup-monitor":
+            deploy_monitor(port, *validate_wifi(wifi))
             return 0
         if args.command == "detect":
             return detect(port, args.threshold)
