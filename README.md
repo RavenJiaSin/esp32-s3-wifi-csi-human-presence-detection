@@ -11,6 +11,7 @@
 | 設定開發板、開始錄製 | 往下看[用 CLI 設定與錄製](#用-cli-設定與錄製)。`recording/` 是日常工具，從 [CLI 入口](recording/cli.py)執行 `setup` 或 `record`，韌體程式與補丁也在這裡。 |
 | 填寫本機 COM 埠或 Wi-Fi | 將根目錄的 [config.example.toml](config.example.toml) 複製成 `config.toml`。這是各組員自己的設定檔，Git 會忽略。 |
 | 檢查自己錄到的資料 | `analysis/` 是可重複使用的離線工具。用[重播程式](analysis/replay_csi.py)檢查筆數、時間間隔與 CSI 振幅。 |
+| 判定是否有人走動 | 用[走動判定](#走動判定)處理已錄好的檔案，或執行 `recording.cli detect` 即時判定。 |
 | 查看之前的測試成果 | `validation/t06/` 有首次 **60 秒測試**的[統計](validation/t06/csi-replay-summary.json)與[振幅圖](validation/t06/csi-amplitude.png)。`validation/readme-smoke/` 有[依 README 從頭部署與錄製的驗證摘要](validation/readme-smoke/summary.json)。 |
 | 查安裝、手動燒錄或排錯 | [手動部署與排查](docs/deployment.md)包含實測硬體與軟體版本、ESP-IDF 安裝與韌體重建步驟。 |
 | 查專案規劃與進度 | [專案規劃](docs/project-plan.md)說明正式實驗與階段門檻，[開發日誌](docs/development-log.md)保留各任務的實測與決策。 |
@@ -127,6 +128,24 @@ password = "ReplaceWithActualPassword"
 成功後，輸出資料夾會有 `csi-replay-summary.json` 和 `csi-amplitude.png`。先看 `valid_records_per_capture_second`（每秒有效筆數）、`parse_failures`（解析失敗列數）及 `maximum_device_interval`（相鄰有效封包最長間隔）。錄製成功表示檔案已存妥，正式採集時還要用這三項檢查資料品質。
 
 T06 原始檔位於原測試電腦的 AppData。其他組員可先參考[既有 T06 統計](validation/t06/csi-replay-summary.json)，再用自己的錄製檔重播。
+
+## 走動判定
+
+[走動判定模組](analysis/walk_detection.py)實作 T07 的 RSSI 方法。以裝置時間從第一筆封包起切 2 秒視窗，每 100 ms 取主要封包格式的最後一筆 RSSI，計算 20 個取樣的相鄰絕對差值平均。20 格都有資料才計分，分數達門檻即判為有人走動。RSSI 以整數 dB 回報，分數等於 19 次相鄰變化中 1 dB 跳動的次數除以 19。預設門檻 0.4 dB 代表至少 8 次跳動（0.421 dB），是不分場地的通用值：原場地與目前場地的安靜時段多為 0–4 次，偶有 7 次的單一尖峰，走動段則在 10 次以上。剛開始走動的那一個視窗可能未達門檻。T08 驗證或特定場地需要時，可用 `--threshold` 指定。
+
+判定已錄好的一段，同時印出每個視窗的結果，並把 `walk-detection.json` 存到指定資料夾。整段分數取完整視窗的中位數，適用於全程空房或全程走動的錄製；中途才開始走動的錄製請看各視窗的判定。
+
+```powershell
+& .\.venv\Scripts\python.exe -m analysis.walk_detection $rawLog $metaFile --output .\replay-results\t07-walk-r01-move
+```
+
+即時判定在步驟 1 的 ESP-IDF PowerShell 執行，畫面每 2 秒顯示一次結果，按 `Ctrl+C` 結束。判定期間 COM 埠被占用，結束後才能錄製。
+
+```powershell
+& $idfPython -m recording.cli detect
+```
+
+修改判定程式後，在專案資料夾執行 `& .\.venv\Scripts\python.exe -m unittest discover -s tests` 跑單元測試。
 
 ## 正式實驗要做什麼
 

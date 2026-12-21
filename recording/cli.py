@@ -1,4 +1,4 @@
-"""Set up the ESP32-S3 Router CSI example or record its serial output."""
+"""Set up the ESP32-S3 Router CSI example, record its serial output or detect walking live."""
 
 import argparse
 import csv
@@ -15,6 +15,7 @@ from time import monotonic
 import tomllib
 
 from analysis.replay_csi import parse_record
+from analysis.walk_detection import DEFAULT_THRESHOLD_DB, LiveDetector, describe
 from recording.deploy import deploy
 from recording.walk import WALK_CAPTURE_SECONDS, WalkGuide
 
@@ -180,20 +181,36 @@ def record_walk(port_name, directory, label):
     return record_session(port_name, directory, WALK_CAPTURE_SECONDS, label, WalkGuide(msvcrt))
 
 
-def record_session(port_name, directory, seconds, label, guide=None):
+def open_port(port_name):
     try:
         import serial
     except ImportError as exc:
         raise RuntimeError("請安裝 pyserial，或使用 ESP-IDF 的 Python 虛擬環境。") from exc
-    directory.mkdir(parents=True, exist_ok=True)
-    with TemporaryFile(dir=directory) as writable:
-        writable.write(b"\n")
-
     print(f"等待 {port_name} 的 CSI_DATA…", flush=True)
     port = serial.Serial(baudrate=BAUD_RATE, timeout=0.05)
     port.port = port_name
     port.dtr = False
     port.rts = False
+    return port
+
+
+def detect(port_name, threshold):
+    with open_port(port_name) as port:
+        port.reset_input_buffer()
+        wait_for_csi(port)
+        print(f"開始判定：門檻 {threshold} dB，每 2 秒輸出一次，按 Ctrl+C 結束。", flush=True)
+        detector = LiveDetector(threshold)
+        while True:
+            for window in detector.feed(read_chunk(port)):
+                print(f"{datetime.now():%H:%M:%S}｜{describe(window)}", flush=True)
+
+
+def record_session(port_name, directory, seconds, label, guide=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryFile(dir=directory) as writable:
+        writable.write(b"\n")
+
+    port = open_port(port_name)
     with port:
         port.reset_input_buffer()
         wait_for_csi(port)
@@ -216,6 +233,9 @@ def main():
     walk_parser.add_argument("--output", type=Path, default=Path("captures/handoff/source"),
                              help="儲存資料夾，預設為 captures/handoff/source")
     walk_parser.add_argument("--label", default="handoff-src-pass", help="選填場次標籤")
+    detect_parser = commands.add_parser("detect", help="即時讀取 CSI，每 2 秒判定一次是否有人走動")
+    detect_parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_DB,
+                               help=f"走動門檻（dB），預設 {DEFAULT_THRESHOLD_DB}")
     args = parser.parse_args()
 
     try:
@@ -223,6 +243,8 @@ def main():
         if args.command == "setup":
             deploy(port, *validate_wifi(wifi))
             return 0
+        if args.command == "detect":
+            return detect(port, args.threshold)
         if args.command == "record-walk":
             return record_walk(port, args.output.expanduser().resolve(), args.label)
         return record(port, args.label)
