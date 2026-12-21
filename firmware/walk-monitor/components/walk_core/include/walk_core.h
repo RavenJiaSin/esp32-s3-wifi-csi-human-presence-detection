@@ -145,6 +145,24 @@ void walk_events_lost(walk_events_t *events, int64_t time_us, walk_event_cb on_e
 const char *walk_state_name(walk_state_t state);
 const char *walk_event_name(walk_event_type_t type);
 
+typedef enum {
+    WALK_LED_OFF,
+    WALK_LED_BLUE,
+    WALK_LED_WHITE,
+    WALK_LED_GREEN,
+    WALK_LED_RED,
+    WALK_LED_YELLOW,
+} walk_led_t;
+
+/* Status LED colour at uptime_us. Blinking means not ready or a fault, steady means working:
+ * blue slow blink   joining Wi-Fi, or reconnecting after it dropped
+ * white slow blink  Wi-Fi joined, waiting for the first scored window
+ * green steady      idle, nobody walking
+ * red steady        walking (also while Wi-Fi is down, as the trigger is still high)
+ * yellow fast blink Wi-Fi joined but no usable packets (sensing lost)
+ * Slow blinks are 0.5 s on, 0.5 s off; the fast blink is 0.2 s on, 0.2 s off. */
+walk_led_t walk_led_for(walk_state_t state, bool wifi_connected, int64_t uptime_us);
+
 #ifdef __cplusplus
 }
 #endif

@@ -2,6 +2,7 @@
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "led_strip.h"
 #include "sdkconfig.h"
 
@@ -38,13 +39,18 @@ void outputs_init(void)
 #endif
 }
 
-/* Dim colours: blue no Wi-Fi, white waiting, green idle, red walking, yellow no sensing. */
-static void show_color(int color)
+/* Indoor brightness, about a fifth of full scale; indexed by walk_led_t. */
+static void show_color(walk_led_t color)
 {
     static const uint8_t rgb[][3] = {
-        {0, 0, 12}, {8, 8, 8}, {0, 10, 0}, {40, 0, 0}, {16, 10, 0},
+        [WALK_LED_OFF] = {0, 0, 0},
+        [WALK_LED_BLUE] = {0, 0, 60},
+        [WALK_LED_WHITE] = {40, 40, 40},
+        [WALK_LED_GREEN] = {0, 50, 0},
+        [WALK_LED_RED] = {60, 0, 0},
+        [WALK_LED_YELLOW] = {50, 35, 0},
     };
-    if (!s_led || color == s_last_color) {
+    if (!s_led || (int)color == s_last_color) {
         return;
     }
     s_last_color = color;
@@ -59,16 +65,7 @@ void outputs_show(walk_state_t state, bool wifi_connected, bool trigger_enabled)
         s_trigger = trigger;
         gpio_set_level(CONFIG_WALK_TRIGGER_GPIO, trigger);
     }
-    if (!wifi_connected && state != WALK_STATE_WALKING) {
-        show_color(0);
-        return;
-    }
-    switch (state) {
-    case WALK_STATE_WAITING: show_color(1); break;
-    case WALK_STATE_IDLE: show_color(2); break;
-    case WALK_STATE_WALKING: show_color(3); break;
-    case WALK_STATE_NO_SENSING: show_color(4); break;
-    }
+    show_color(walk_led_for(state, wifi_connected, esp_timer_get_time()));
 }
 
 bool outputs_trigger_active(void)

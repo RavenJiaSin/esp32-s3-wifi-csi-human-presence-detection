@@ -237,3 +237,26 @@ const char *walk_event_name(walk_event_type_t type)
     }
     return "unknown";
 }
+
+static walk_led_t blink(walk_led_t color, int64_t half_period_us, int64_t uptime_us)
+{
+    return (uptime_us / half_period_us) % 2 == 0 ? color : WALK_LED_OFF;
+}
+
+walk_led_t walk_led_for(walk_state_t state, bool wifi_connected, int64_t uptime_us)
+{
+    const int64_t slow = 500000;
+    const int64_t fast = 200000;
+    if (state == WALK_STATE_WALKING) {
+        return WALK_LED_RED;
+    }
+    if (!wifi_connected) {
+        return blink(WALK_LED_BLUE, slow, uptime_us);
+    }
+    switch (state) {
+    case WALK_STATE_WAITING: return blink(WALK_LED_WHITE, slow, uptime_us);
+    case WALK_STATE_IDLE: return WALK_LED_GREEN;
+    case WALK_STATE_NO_SENSING: return blink(WALK_LED_YELLOW, fast, uptime_us);
+    default: return WALK_LED_RED;
+    }
+}

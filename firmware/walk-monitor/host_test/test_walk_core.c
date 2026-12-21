@@ -353,6 +353,60 @@ static void test_names(void)
     CHECK(strcmp(walk_event_name(WALK_EVENT_SENSING_RESTORED), "sensing_restored") == 0);
 }
 
+/* ---- status LED ---- */
+
+static void test_led_blinks_blue_while_joining_wifi(void)
+{
+    CHECK(walk_led_for(WALK_STATE_WAITING, false, 0) == WALK_LED_BLUE);
+    CHECK(walk_led_for(WALK_STATE_WAITING, false, 499999) == WALK_LED_BLUE);
+    CHECK(walk_led_for(WALK_STATE_WAITING, false, 500000) == WALK_LED_OFF);
+    CHECK(walk_led_for(WALK_STATE_WAITING, false, 1000000) == WALK_LED_BLUE);
+}
+
+static void test_led_blinks_blue_when_wifi_drops_while_idle_or_without_sensing(void)
+{
+    CHECK(walk_led_for(WALK_STATE_IDLE, false, 0) == WALK_LED_BLUE);
+    CHECK(walk_led_for(WALK_STATE_IDLE, false, 700000) == WALK_LED_OFF);
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, false, 0) == WALK_LED_BLUE);
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, false, 700000) == WALK_LED_OFF);
+}
+
+static void test_led_stays_red_while_walking_even_without_wifi(void)
+{
+    /* The trigger is still high until walking stops, so the LED agrees with it. */
+    CHECK(walk_led_for(WALK_STATE_WALKING, false, 0) == WALK_LED_RED);
+    CHECK(walk_led_for(WALK_STATE_WALKING, false, 700000) == WALK_LED_RED);
+}
+
+static void test_led_blinks_white_while_waiting_for_first_window(void)
+{
+    CHECK(walk_led_for(WALK_STATE_WAITING, true, 0) == WALK_LED_WHITE);
+    CHECK(walk_led_for(WALK_STATE_WAITING, true, 600000) == WALK_LED_OFF);
+    CHECK(walk_led_for(WALK_STATE_WAITING, true, 1100000) == WALK_LED_WHITE);
+}
+
+static void test_led_is_steady_green_when_idle(void)
+{
+    for (int64_t t = 0; t < 2000000; t += 50000) {
+        CHECK(walk_led_for(WALK_STATE_IDLE, true, t) == WALK_LED_GREEN);
+    }
+}
+
+static void test_led_is_steady_red_when_walking(void)
+{
+    for (int64_t t = 0; t < 2000000; t += 50000) {
+        CHECK(walk_led_for(WALK_STATE_WALKING, true, t) == WALK_LED_RED);
+    }
+}
+
+static void test_led_blinks_yellow_fast_without_sensing(void)
+{
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, true, 0) == WALK_LED_YELLOW);
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, true, 199999) == WALK_LED_YELLOW);
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, true, 200000) == WALK_LED_OFF);
+    CHECK(walk_led_for(WALK_STATE_NO_SENSING, true, 400000) == WALK_LED_YELLOW);
+}
+
 int main(void)
 {
     test_clock_starts_at_zero_and_advances_by_timestamp_delta();
@@ -376,6 +430,13 @@ int main(void)
     test_complete_window_restores_sensing();
     test_lost_is_reported_once();
     test_names();
+    test_led_blinks_blue_while_joining_wifi();
+    test_led_blinks_blue_when_wifi_drops_while_idle_or_without_sensing();
+    test_led_stays_red_while_walking_even_without_wifi();
+    test_led_blinks_white_while_waiting_for_first_window();
+    test_led_is_steady_green_when_idle();
+    test_led_is_steady_red_when_walking();
+    test_led_blinks_yellow_fast_without_sensing();
     if (failures) {
         printf("%d check(s) failed\n", failures);
         return 1;

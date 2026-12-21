@@ -157,7 +157,8 @@ static void detection_task(void *arg)
     int64_t rate_start = esp_timer_get_time();
     for (;;) {
         queued_packet_t item;
-        bool received = xQueueReceive(s_queue, &item, pdMS_TO_TICKS(200)) == pdTRUE;
+        /* 50 ms keeps the LED blinks on time when no packets arrive. */
+        bool received = xQueueReceive(s_queue, &item, pdMS_TO_TICKS(50)) == pdTRUE;
         int64_t now = esp_timer_get_time();
 
         xSemaphoreTake(s_lock, portMAX_DELAY);
