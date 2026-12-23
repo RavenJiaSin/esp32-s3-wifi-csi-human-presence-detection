@@ -3,10 +3,11 @@
 #include <stdbool.h>
 
 #include "esp_err.h"
+#include "walk_core.h"
 
 /* Settings changed from the web page and kept in NVS across restarts. */
 typedef struct {
-    double threshold_db;
+    walk_rule_t rule;
     int quiet_windows;
     bool trigger_enabled;
     bool usb_csi;
@@ -14,6 +15,8 @@ typedef struct {
 
 #define SETTINGS_THRESHOLD_MIN 0.05
 #define SETTINGS_THRESHOLD_MAX 5.0
+#define SETTINGS_CSI_THRESHOLD_MIN 0.0001
+#define SETTINGS_CSI_THRESHOLD_MAX 0.1
 #define SETTINGS_QUIET_MIN 1
 #define SETTINGS_QUIET_MAX 30
 

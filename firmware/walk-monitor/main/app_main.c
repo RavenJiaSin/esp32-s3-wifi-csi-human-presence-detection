@@ -41,8 +41,10 @@ void app_main(void)
 
     walk_settings_t settings;
     settings_load(&settings);
-    ESP_LOGI(TAG, "threshold %.3f dB, stop after %d quiet windows, trigger GPIO%d %s",
-             settings.threshold_db, settings.quiet_windows, CONFIG_WALK_TRIGGER_GPIO,
+    ESP_LOGI(TAG, "mode %s, RSSI threshold %.3f dB, CSI threshold %.4f, stop after %d quiet windows, "
+             "trigger GPIO%d %s",
+             walk_mode_name(settings.rule.mode), settings.rule.threshold_db,
+             settings.rule.csi_threshold, settings.quiet_windows, CONFIG_WALK_TRIGGER_GPIO,
              settings.trigger_enabled ? "on" : "off");
 
     outputs_init();

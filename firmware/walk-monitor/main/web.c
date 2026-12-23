@@ -47,7 +47,7 @@ static esp_err_t get_status(httpd_req_t *req)
     return send_status(req);
 }
 
-typedef enum { FIELD_ABSENT, FIELD_NUMBER, FIELD_INVALID } field_t;
+typedef enum { FIELD_ABSENT, FIELD_VALID, FIELD_INVALID } field_t;
 
 static field_t form_number(const char *form, const char *key, double *value)
 {
@@ -61,10 +61,21 @@ static field_t form_number(const char *form, const char *key, double *value)
     }
     char *end;
     *value = strtod(text, &end);
-    return (end != text && *end == '\0') ? FIELD_NUMBER : FIELD_INVALID;
+    return (end != text && *end == '\0') ? FIELD_VALID : FIELD_INVALID;
 }
 
-/* Body: application/x-www-form-urlencoded with any of threshold, quiet, trigger, usb_csi. */
+static field_t form_mode(const char *form, walk_mode_t *mode)
+{
+    char text[16];
+    esp_err_t err = httpd_query_key_value(form, "mode", text, sizeof text);
+    if (err == ESP_ERR_NOT_FOUND) {
+        return FIELD_ABSENT;
+    }
+    return err == ESP_OK && walk_mode_parse(text, mode) ? FIELD_VALID : FIELD_INVALID;
+}
+
+/* Body: application/x-www-form-urlencoded with any of mode (both, either, rssi), threshold,
+ * csi_threshold, quiet, trigger, usb_csi. */
 static esp_err_t post_settings(httpd_req_t *req)
 {
     char form[FORM_BUFFER];
@@ -86,20 +97,25 @@ static esp_err_t post_settings(httpd_req_t *req)
     double value;
     field_t field;
     bool invalid = false;
-    if ((field = form_number(form, "threshold", &value)) == FIELD_NUMBER) {
-        settings.threshold_db = value;
+    if ((field = form_number(form, "threshold", &value)) == FIELD_VALID) {
+        settings.rule.threshold_db = value;
     }
     invalid |= field == FIELD_INVALID;
-    if ((field = form_number(form, "quiet", &value)) == FIELD_NUMBER) {
+    if ((field = form_number(form, "csi_threshold", &value)) == FIELD_VALID) {
+        settings.rule.csi_threshold = value;
+    }
+    invalid |= field == FIELD_INVALID;
+    invalid |= form_mode(form, &settings.rule.mode) == FIELD_INVALID;
+    if ((field = form_number(form, "quiet", &value)) == FIELD_VALID) {
         invalid |= value != (int)value;
         settings.quiet_windows = (int)value;
     }
     invalid |= field == FIELD_INVALID;
-    if ((field = form_number(form, "trigger", &value)) == FIELD_NUMBER) {
+    if ((field = form_number(form, "trigger", &value)) == FIELD_VALID) {
         settings.trigger_enabled = value != 0;
     }
     invalid |= field == FIELD_INVALID;
-    if ((field = form_number(form, "usb_csi", &value)) == FIELD_NUMBER) {
+    if ((field = form_number(form, "usb_csi", &value)) == FIELD_VALID) {
         settings.usb_csi = value != 0;
     }
     invalid |= field == FIELD_INVALID;
@@ -112,8 +128,10 @@ static esp_err_t post_settings(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "cannot save settings");
     }
     monitor_apply_settings(&settings);
-    ESP_LOGI(TAG, "settings: threshold %.3f dB, quiet %d, trigger %d, usb %d", settings.threshold_db,
-             settings.quiet_windows, settings.trigger_enabled, settings.usb_csi);
+    ESP_LOGI(TAG, "settings: mode %s, RSSI %.3f dB, CSI %.4f, quiet %d, trigger %d, usb %d",
+             walk_mode_name(settings.rule.mode), settings.rule.threshold_db,
+             settings.rule.csi_threshold, settings.quiet_windows, settings.trigger_enabled,
+             settings.usb_csi);
     return send_status(req);
 }
 

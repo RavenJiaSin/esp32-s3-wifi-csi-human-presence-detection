@@ -8,6 +8,7 @@
 :root {
   --paper: #EEF1F3; --ink: #1C2A33; --soft: #5B6B76; --line: #CBD3D9;
   --idle: #2E7D5B; --walking: #C8372D; --lost: #B7791F; --waiting: #6B7A86;
+  --over: #2F4452; --under: #A3B4BF;
   --state: var(--waiting);
   font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
   color: var(--ink); background: var(--paper);
@@ -27,7 +28,12 @@ main { max-width: 1080px; margin: 0 auto; padding: 24px clamp(16px, 5vw, 48px) 4
 h2 { font-size: 18px; margin: 0 0 4px; }
 .hint { color: var(--soft); font-size: 14px; margin: 0 0 12px; }
 section { margin-top: 28px; }
-#chart { width: 100%; height: 180px; display: block; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-size: 14px; margin: 12px 0 4px; }
+.chart-head b { font-weight: 600; }
+.chart-head span { color: var(--soft); }
+.chart { width: 100%; height: 120px; display: block; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+#verdict-chart { height: 40px; }
+#readout { font-size: 15px; margin: 10px 0 0; min-height: 1.55em; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--soft); margin-top: 8px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
 .cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; }
@@ -45,7 +51,8 @@ dd { margin: 0; }
 form { display: grid; gap: 14px; margin-top: 4px; }
 label { display: grid; gap: 4px; font-size: 15px; }
 label small { color: var(--soft); font-size: 13px; }
-input[type=number] { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 10em; background: #fff; color: var(--ink); }
+input[type=number], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 10em; background: #fff; color: var(--ink); }
+select { width: 100%; max-width: 22em; }
 .check { display: flex; align-items: center; gap: 10px; }
 .check input { width: 20px; height: 20px; accent-color: var(--ink); }
 button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; justify-self: start; }
@@ -63,13 +70,20 @@ button:disabled { opacity: .5; cursor: default; }
 <main>
   <section>
     <h2>最近 2 分鐘</h2>
-    <p class="hint">每根長條是一個 2 秒視窗的分數，越高代表 RSSI 跳動越多。超過虛線就判為走動。</p>
-    <svg id="chart" role="img" aria-label="最近 2 分鐘的走動分數"></svg>
+    <p class="hint">每根長條是一個 2 秒視窗，三張圖的時間對齊。虛線是各自的門檻，深色代表那個訊號達門檻。最下面的色帶是合併後的最後判定。</p>
+    <div class="chart-head"><b>RSSI 變化（dB）</b><span id="rssi-threshold" class="num"></span></div>
+    <svg id="rssi-chart" class="chart" role="img" aria-label="最近 2 分鐘的 RSSI 分數"></svg>
+    <div class="chart-head"><b>CSI 變化（×10⁻³）</b><span id="csi-threshold" class="num"></span></div>
+    <svg id="csi-chart" class="chart" role="img" aria-label="最近 2 分鐘的 CSI 分數"></svg>
+    <div class="chart-head"><b>最後判定</b><span id="mode-hint"></span></div>
+    <svg id="verdict-chart" class="chart" role="img" aria-label="最近 2 分鐘的最後判定"></svg>
+    <p id="readout" class="num"></p>
     <div class="legend">
+      <span><i style="background:var(--over)"></i>達門檻</span>
+      <span><i style="background:var(--under)"></i>未達門檻</span>
       <span><i style="background:var(--walking)"></i>走動</span>
       <span><i style="background:var(--idle)"></i>未走動</span>
       <span><i style="background:var(--line)"></i>資料不足</span>
-      <span id="threshold-label" class="num"></span>
     </div>
   </section>
   <div class="cols">
@@ -92,9 +106,21 @@ button:disabled { opacity: .5; cursor: default; }
       <section>
         <h2>設定</h2>
         <form id="settings">
-          <label>走動門檻（dB）
+          <label>判定方式
+            <select name="mode">
+              <option value="both">RSSI 和 CSI 都達門檻</option>
+              <option value="either">RSSI 或 CSI 達門檻</option>
+              <option value="rssi">只看 RSSI</option>
+            </select>
+            <small>都達門檻誤報較少，任一達門檻漏報較少。</small>
+          </label>
+          <label>RSSI 門檻（dB）
             <input type="number" name="threshold" min="0.05" max="5" step="0.01" required>
             <small>預設 0.4，代表 2 秒內至少 8 次 1 dB 跳動。</small>
+          </label>
+          <label>CSI 門檻（×10⁻³）
+            <input type="number" name="csi_threshold" min="0.1" max="100" step="0.01" required>
+            <small>預設 3.2 是暫定值，尚未用錄製資料校準。</small>
           </label>
           <label>停止判定
             <input type="number" name="quiet" min="1" max="30" step="1" required>
@@ -118,9 +144,15 @@ const EVENTS = {
   walk_started: "開始走動", walk_stopped: "停止走動",
   sensing_lost: "感測中斷", sensing_restored: "感測恢復",
 };
+const MODES = {
+  both: "目前兩者都達門檻才算走動。", either: "目前任一達門檻就算走動。", rssi: "目前只看 RSSI，CSI 僅供參考。",
+};
+const SLOTS = 60;
 const $ = id => document.getElementById(id);
 const form = $("settings");
 let formLoaded = false;
+let latest = null;
+let picked = null;  // start time of the window under the pointer
 
 function clock(e) {
   if (e.time) return new Date(e.time * 1000).toLocaleTimeString("zh-TW", { hour12: false });
@@ -142,29 +174,87 @@ function renderState(d) {
   document.title = `${text}｜走動感測`;
 }
 
-function renderChart(d) {
-  const svg = $("chart");
-  const w = svg.clientWidth, h = svg.clientHeight, pad = 6;
-  const threshold = d.settings.threshold_db;
-  const top = Math.max(threshold * 2, ...d.windows.map(x => x.score || 0), 0.1);
-  const y = v => h - pad - (v / top) * (h - 2 * pad);
-  const slots = 60, bw = (w - 2 * pad) / slots;
-  const offset = slots - d.windows.length;
+const csiUnits = v => v * 1000;  // CSI scores are shown in units of 0.001
+
+const PAD = 6;
+
+/* One column per window, newest at the right; column(win) gives the bar's height (0-1) and colour. */
+function drawColumns(svg, windows, column) {
+  const w = svg.clientWidth, h = svg.clientHeight;
+  const bw = (w - 2 * PAD) / SLOTS;
+  const offset = SLOTS - windows.length;
   let parts = "";
-  d.windows.forEach((win, i) => {
-    const x = pad + (offset + i) * bw + 1;
-    if (win.score === null) {
-      parts += `<rect x="${x}" y="${h - pad - 6}" width="${bw - 2}" height="6" fill="#CBD3D9"/>`;
-    } else {
-      const fill = win.walking ? "#C8372D" : "#2E7D5B";
-      const yy = y(win.score);
-      parts += `<rect x="${x}" y="${yy}" width="${bw - 2}" height="${Math.max(h - pad - yy, 1)}" fill="${fill}"/>`;
+  windows.forEach((win, i) => {
+    const x = PAD + (offset + i) * bw;
+    if (win.t === picked) {
+      parts += `<rect x="${x}" y="0" width="${bw}" height="${h}" style="fill:var(--paper)"/>`;
     }
+    const bar = win.score === null ? null : column(win);
+    const height = bar ? Math.max(bar.size * (h - 2 * PAD), 1) : 4;
+    parts += `<rect x="${x + 1}" y="${h - PAD - height}" width="${bw - 2}" height="${height}" style="fill:var(${bar ? bar.color : "--line"})"/>`;
   });
-  const ty = y(threshold);
-  parts += `<line x1="${pad}" x2="${w - pad}" y1="${ty}" y2="${ty}" stroke="#1C2A33" stroke-width="1.5" stroke-dasharray="6 5"/>`;
   svg.innerHTML = parts;
-  $("threshold-label").textContent = `虛線：門檻 ${threshold} dB`;
+}
+
+function drawScores(svg, windows, value, threshold) {
+  const top = Math.max(threshold * 2, ...windows.map(x => x.score === null ? 0 : value(x)));
+  drawColumns(svg, windows, win => ({
+    size: value(win) / top, color: value(win) >= threshold ? "--over" : "--under",
+  }));
+  const w = svg.clientWidth, h = svg.clientHeight;
+  const y = h - PAD - (threshold / top) * (h - 2 * PAD);
+  const line = `x1="${PAD}" x2="${w - PAD}" y1="${y}" y2="${y}"`;
+  // The white line underneath keeps the dashes visible across dark bars.
+  svg.insertAdjacentHTML("beforeend", `<line ${line} stroke="#fff" stroke-width="3.5"/>`
+    + `<line ${line} style="stroke:var(--ink)" stroke-width="1.5" stroke-dasharray="6 5"/>`);
+}
+
+function drawVerdicts(svg, windows) {
+  // Height as well as colour tells the two verdicts apart.
+  drawColumns(svg, windows, win => win.walking
+    ? { size: 1, color: "--walking" } : { size: 0.5, color: "--idle" });
+}
+
+function renderReadout(d) {
+  const chosen = d.windows.find(x => x.t === picked);
+  const win = chosen || d.windows[d.windows.length - 1];
+  if (!win) { $("readout").textContent = "還沒有完整的視窗。"; return; }
+  const last = d.windows[d.windows.length - 1];
+  const when = win === last ? "最新視窗" : `${Math.round(last.t - win.t)} 秒前`;
+  if (win.score === null) {
+    $("readout").textContent = `${when}：資料不足（${win.bins}/20 格）`;
+    return;
+  }
+  const reached = over => over ? "達門檻" : "未達門檻";
+  $("readout").textContent = `${when}：RSSI ${win.score.toFixed(3)} dB ${reached(win.score >= d.settings.threshold_db)}，`
+    + `CSI ${csiUnits(win.csi).toFixed(2)} ${reached(win.csi >= d.settings.csi_threshold)}，`
+    + `判定${win.walking ? "走動" : "未走動"}`;
+}
+
+function renderChart(d) {
+  const { mode, threshold_db, csi_threshold } = d.settings;
+  drawScores($("rssi-chart"), d.windows, x => x.score, threshold_db);
+  drawScores($("csi-chart"), d.windows, x => csiUnits(x.csi), csiUnits(csi_threshold));
+  drawVerdicts($("verdict-chart"), d.windows);
+  $("rssi-threshold").textContent = `虛線：門檻 ${threshold_db} dB`;
+  $("csi-threshold").textContent = `虛線：門檻 ${+csiUnits(csi_threshold).toFixed(3)}${mode === "rssi" ? "（不參與判定）" : ""}`;
+  $("mode-hint").textContent = MODES[mode] || "";
+  renderReadout(d);
+}
+
+function pick(ev) {
+  if (!latest) return;
+  const box = ev.currentTarget.getBoundingClientRect();
+  const slot = Math.floor((ev.clientX - box.left - PAD) / ((box.width - 2 * PAD) / SLOTS));
+  const win = latest.windows[slot - (SLOTS - latest.windows.length)];
+  picked = win ? win.t : null;
+  renderChart(latest);
+}
+
+for (const id of ["rssi-chart", "csi-chart", "verdict-chart"]) {
+  $(id).addEventListener("pointermove", pick);
+  $(id).addEventListener("pointerdown", pick);
+  $(id).addEventListener("pointerleave", () => { picked = null; if (latest) renderChart(latest); });
 }
 
 function renderEvents(d) {
@@ -188,7 +278,7 @@ function renderEvents(d) {
     b.textContent = EVENTS[e.type] || e.type;
     text.append(b);
     if (e.type === "walk_stopped") text.append(`，持續 ${duration(e.duration_s)}`);
-    if (e.type === "walk_started") text.append(`，分數 ${e.score.toFixed(3)} dB`);
+    if (e.type === "walk_started") text.append(`，RSSI ${e.score.toFixed(3)} dB、CSI ${csiUnits(e.csi).toFixed(2)}`);
     li.append(t, text);
     list.append(li);
   }
@@ -206,7 +296,9 @@ function renderStats(d) {
 }
 
 function fillForm(settings) {
+  form.mode.value = settings.mode;
   form.threshold.value = settings.threshold_db;
+  form.csi_threshold.value = +csiUnits(settings.csi_threshold).toFixed(3);
   form.quiet.value = settings.quiet_windows;
   form.trigger.checked = settings.trigger_enabled;
   form.usb_csi.checked = settings.usb_csi;
@@ -219,6 +311,7 @@ function quietHint() {
 }
 
 function render(d) {
+  latest = d;
   $("offline").style.display = "none";
   renderState(d);
   renderChart(d);
@@ -245,7 +338,8 @@ form.addEventListener("submit", async ev => {
   button.disabled = true;
   $("saved").textContent = "儲存中";
   const body = new URLSearchParams({
-    threshold: form.threshold.value, quiet: form.quiet.value,
+    mode: form.mode.value, threshold: form.threshold.value,
+    csi_threshold: form.csi_threshold.value / 1000, quiet: form.quiet.value,
     trigger: form.trigger.checked ? 1 : 0, usb_csi: form.usb_csi.checked ? 1 : 0,
   });
   try {
@@ -254,9 +348,9 @@ form.addEventListener("submit", async ev => {
     const d = await r.json();
     fillForm(d.settings);
     render(d);
-    $("saved").textContent = "已儲存，重開機後也會保留。";
+    $("saved").textContent = "已儲存，重開機後也會保留。先前視窗的最後判定不會重算。";
   } catch (e) {
-    $("saved").textContent = `沒有儲存：${e.message || "連不到板子"}。門檻需在 0.05–5 dB，停止判定需在 1–30。`;
+    $("saved").textContent = `沒有儲存：${e.message || "連不到板子"}。RSSI 門檻需在 0.05–5 dB，CSI 門檻需在 0.1–100，停止判定需在 1–30。`;
   } finally {
     button.disabled = false;
   }

@@ -27,7 +27,7 @@
 static const char *TAG = "monitor";
 
 #define PING_HZ 100
-#define QUEUE_LENGTH 256
+#define QUEUE_LENGTH 128  /* over a second of packets, about 22 KB with their CSI */
 #define HISTORY_WINDOWS 60  /* two minutes */
 #define HISTORY_EVENTS 30
 #define SENSING_TIMEOUT_US 5000000
@@ -45,6 +45,7 @@ typedef struct {
     time_t wall;
     int64_t device_us;
     double score_db;
+    double csi_score;
     int64_t duration_us;
 } event_record_t;
 
@@ -110,6 +111,7 @@ static void on_csi(void *ctx, wifi_csi_info_t *info)
         },
         .uptime_us = esp_timer_get_time(),
     };
+    memcpy(item.packet.csi, info->buf, info->len < WALK_CSI_VALUES ? info->len : WALK_CSI_VALUES);
     if (xQueueSend(s_queue, &item, 0) != pdTRUE) {
         s_dropped++;
     }
@@ -134,6 +136,7 @@ static void on_event(void *ctx, const walk_event_t *event)
         .wall = wall_time(),
         .device_us = event->time_us,
         .score_db = event->score_db,
+        .csi_score = event->csi_score,
         .duration_us = event->duration_us,
     };
     s_event_log[s_event_count % HISTORY_EVENTS] = record;
@@ -189,7 +192,7 @@ void monitor_start(const walk_settings_t *settings)
     s_queue = xQueueCreate(QUEUE_LENGTH, sizeof(queued_packet_t));
     s_settings = *settings;
     s_usb_csi = settings->usb_csi;
-    walk_detector_init(&s_detector, settings->threshold_db);
+    walk_detector_init(&s_detector, settings->rule);
     walk_events_init(&s_events, settings->quiet_windows, WALK_DEFAULT_MISSING_WINDOWS);
     xTaskCreate(detection_task, "walk_detect", 4096, NULL, 5, NULL);
 }
@@ -199,7 +202,7 @@ void monitor_apply_settings(const walk_settings_t *settings)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_settings = *settings;
     s_usb_csi = settings->usb_csi;
-    s_detector.windows.threshold_db = settings->threshold_db;
+    s_detector.windows.rule = settings->rule;
     s_events.quiet_windows = settings->quiet_windows;
     outputs_show(s_events.state, wifi_connected(), s_settings.trigger_enabled);
     xSemaphoreGive(s_lock);
@@ -331,9 +334,10 @@ size_t monitor_status_json(char *buffer, size_t size)
     put(&json, "\"state\":\"%s\",\"trigger\":{\"active\":%s,\"gpio\":%d},",
         walk_state_name(s_events.state), outputs_trigger_active() ? "true" : "false",
         CONFIG_WALK_TRIGGER_GPIO);
-    put(&json, "\"settings\":{\"threshold_db\":%.6g,\"quiet_windows\":%d,\"trigger_enabled\":%s,"
-        "\"usb_csi\":%s},",
-        s_settings.threshold_db, s_settings.quiet_windows,
+    put(&json, "\"settings\":{\"mode\":\"%s\",\"threshold_db\":%.6g,\"csi_threshold\":%.6g,"
+        "\"quiet_windows\":%d,\"trigger_enabled\":%s,\"usb_csi\":%s},",
+        walk_mode_name(s_settings.rule.mode), s_settings.rule.threshold_db,
+        s_settings.rule.csi_threshold, s_settings.quiet_windows,
         s_settings.trigger_enabled ? "true" : "false", s_settings.usb_csi ? "true" : "false");
     const walk_format_t *f = &s_detector.format;
     put(&json, "\"sensing\":{\"packets_per_s\":%d,\"last_rssi\":%d,\"dropped\":%" PRIu32 ","
@@ -348,9 +352,10 @@ size_t monitor_status_json(char *buffer, size_t size)
         const walk_window_t *w = &s_windows[i % HISTORY_WINDOWS];
         put(&json, "%s{\"t\":%.1f,\"bins\":%d,", i > first ? "," : "", w->start_us / 1e6, w->filled_bins);
         if (w->complete) {
-            put(&json, "\"score\":%.4f,\"walking\":%s}", w->score_db, w->walking ? "true" : "false");
+            put(&json, "\"score\":%.4f,\"csi\":%.6f,\"walking\":%s}", w->score_db, w->csi_score,
+                w->walking ? "true" : "false");
         } else {
-            put(&json, "\"score\":null,\"walking\":null}");
+            put(&json, "\"score\":null,\"csi\":null,\"walking\":null}");
         }
     }
     put(&json, "],\"events\":[");
@@ -358,9 +363,10 @@ size_t monitor_status_json(char *buffer, size_t size)
     for (int i = s_event_count - 1; i >= oldest; i--) {
         const event_record_t *e = &s_event_log[i % HISTORY_EVENTS];
         put(&json, "%s{\"seq\":%" PRIu32 ",\"type\":\"%s\",\"uptime_s\":%.1f,\"time\":%lld,"
-            "\"device_s\":%.1f,\"score\":%.4f,\"duration_s\":%.1f}",
+            "\"device_s\":%.1f,\"score\":%.4f,\"csi\":%.6f,\"duration_s\":%.1f}",
             i < s_event_count - 1 ? "," : "", e->seq, walk_event_name(e->type), e->uptime_ms / 1e3,
-            (long long)e->wall, e->device_us / 1e6, e->score_db, e->duration_us / 1e6);
+            (long long)e->wall, e->device_us / 1e6, e->score_db, e->csi_score,
+            e->duration_us / 1e6);
     }
     put(&json, "]}");
     xSemaphoreGive(s_lock);

@@ -15,7 +15,7 @@ from time import monotonic
 import tomllib
 
 from analysis.replay_csi import parse_record
-from analysis.walk_detection import DEFAULT_THRESHOLD_DB, LiveDetector, describe
+from analysis.walk_detection import LiveDetector, add_rule_arguments, describe, describe_rule
 from recording.deploy import deploy, deploy_monitor
 from recording.walk import WALK_CAPTURE_SECONDS, WalkGuide
 
@@ -194,12 +194,13 @@ def open_port(port_name):
     return port
 
 
-def detect(port_name, threshold):
+def detect(port_name, threshold, csi_threshold, mode):
     with open_port(port_name) as port:
         port.reset_input_buffer()
         wait_for_csi(port)
-        print(f"開始判定：門檻 {threshold} dB，每 2 秒輸出一次，按 Ctrl+C 結束。", flush=True)
-        detector = LiveDetector(threshold)
+        print(f"開始判定：{describe_rule(threshold, csi_threshold, mode)}\n"
+              "每 2 秒輸出一次，按 Ctrl+C 結束。", flush=True)
+        detector = LiveDetector(threshold, csi_threshold=csi_threshold, mode=mode)
         while True:
             for window in detector.feed(read_chunk(port)):
                 print(f"{datetime.now():%H:%M:%S}｜{describe(window)}", flush=True)
@@ -236,8 +237,7 @@ def main():
                              help="儲存資料夾，預設為 captures/handoff/source")
     walk_parser.add_argument("--label", default="handoff-src-pass", help="選填場次標籤")
     detect_parser = commands.add_parser("detect", help="即時讀取 CSI，每 2 秒判定一次是否有人走動")
-    detect_parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_DB,
-                               help=f"走動門檻（dB），預設 {DEFAULT_THRESHOLD_DB}")
+    add_rule_arguments(detect_parser)
     args = parser.parse_args()
 
     try:
@@ -249,7 +249,7 @@ def main():
             deploy_monitor(port, *validate_wifi(wifi))
             return 0
         if args.command == "detect":
-            return detect(port, args.threshold)
+            return detect(port, args.threshold, args.csi_threshold, args.mode)
         if args.command == "record-walk":
             return record_walk(port, args.output.expanduser().resolve(), args.label)
         return record(port, args.label)

@@ -13,7 +13,8 @@ import tempfile
 import unittest
 
 from analysis.replay_csi import parse_record
-from analysis.walk_detection import DEFAULT_THRESHOLD_DB, LiveDetector
+from analysis.walk_detection import (DEFAULT_CSI_THRESHOLD, DEFAULT_MODE, DEFAULT_THRESHOLD_DB, MODES,
+                                     LiveDetector)
 from tests.test_walk_detection import csi_line
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,9 +60,9 @@ def parsed_packets(raw):
             record = parse_record(line.rstrip(b"\r"))
         except (ValueError, csv.Error, UnicodeError):
             continue
-        rows.append(" ".join(str(record[k]) for k in (
-            "id", "local_timestamp", "rssi", "channel", "secondary_channel", "sig_mode",
-            "bandwidth", "len")))
+        fields = [record[k] for k in ("id", "local_timestamp", "rssi", "channel", "secondary_channel",
+                                      "sig_mode", "bandwidth", "len")]
+        rows.append(" ".join(map(str, fields + record["data"][:128])))
     return "\n".join(rows) + "\n"
 
 
@@ -72,6 +73,7 @@ def synthetic_stream(seed=7, packets=4000):
     packet_id = 0
     timestamp = 2**32 - 3_000_000  # wraps after about 3 s
     rssi = -45
+    channel = [rng.randint(-30, 30) for _ in range(128)]
     for n in range(packets):
         packet_id += 1
         step = rng.choice((9_000, 10_000, 11_000))
@@ -82,12 +84,18 @@ def synthetic_stream(seed=7, packets=4000):
         if walking or rng.random() < 0.05:
             rssi = max(-80, min(-20, rssi + rng.choice((-2, -1, 0, 1, 2) if walking else (-1, 1))))
         sig_mode, bandwidth = (0, 0) if rng.random() < 0.2 else (1, 1)
+        noise = 2 if (n // 400) % 2 else 1  # changes out of step with the RSSI
+        csi = [v + rng.randint(-noise, noise) for v in channel]
+        if rng.random() < 0.003:
+            csi = [0] * 128
+        if not sig_mode:
+            csi *= 3  # a longer CSI buffer
         line_id, line_ts = packet_id, timestamp
         if rng.random() < 0.003:
             line_id -= 1  # repeated id
         if rng.random() < 0.003:
             line_ts = (timestamp - 50_000) % 2**32  # timestamp steps back
-        lines.append(csi_line(line_id, line_ts, rssi, sig_mode=sig_mode, bandwidth=bandwidth))
+        lines.append(csi_line(line_id, line_ts, rssi, sig_mode=sig_mode, bandwidth=bandwidth, csi=csi))
         if rng.random() < 0.002:
             lines.append(b"CSI_DATA,broken\n")
     return b"".join(lines)
@@ -110,13 +118,14 @@ class WalkCoreHostTest(unittest.TestCase):
         result = subprocess.run([str(self.checks)], capture_output=True, text=True, env=compiler_env())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def assert_matches_python(self, raw, threshold=DEFAULT_THRESHOLD_DB):
-        expected = LiveDetector(threshold).feed(raw)
-        result = subprocess.run([str(self.replay), repr(threshold)], input=parsed_packets(raw),
+    def assert_matches_python(self, raw, threshold=DEFAULT_THRESHOLD_DB,
+                              csi_threshold=DEFAULT_CSI_THRESHOLD, mode=DEFAULT_MODE):
+        expected = LiveDetector(threshold, csi_threshold=csi_threshold, mode=mode).feed(raw)
+        result = subprocess.run([str(self.replay), repr(threshold), repr(csi_threshold), mode], input=parsed_packets(raw),
                                 capture_output=True, text=True, check=True, env=compiler_env())
         actual = [line.split() for line in result.stdout.splitlines()]
         self.assertEqual(len(actual), len(expected))
-        for (start_us, filled, complete, score, walking), window in zip(actual, expected):
+        for (start_us, filled, complete, score, csi, walking), window in zip(actual, expected):
             self.assertEqual(int(start_us) / 1e6, window.start_s)
             self.assertEqual(int(filled), window.filled_bins)
             if window.score_db is None:
@@ -125,17 +134,24 @@ class WalkCoreHostTest(unittest.TestCase):
             else:
                 self.assertEqual(complete, "1")
                 self.assertEqual(float(score), window.score_db)
+                self.assertEqual(float(csi), window.csi_score)
                 self.assertEqual(walking == "1", window.walking)
         return expected
 
     def test_synthetic_stream_matches_python_detector(self):
-        windows = self.assert_matches_python(synthetic_stream())
-        self.assertTrue(any(w.walking for w in windows))
-        self.assertTrue(any(w.walking is False for w in windows))
+        raw = synthetic_stream()
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                windows = self.assert_matches_python(raw, mode=mode)
+                self.assertTrue(any(w.walking for w in windows))
+                self.assertTrue(any(w.walking is False for w in windows))
         self.assertTrue(any(w.score_db is None for w in windows))
+        # The stream has windows where only one of the two signals reaches its threshold.
+        self.assertTrue(any(w.rssi_over and not w.csi_over for w in windows))
+        self.assertTrue(any(w.csi_over and not w.rssi_over for w in windows))
 
-    def test_threshold_is_respected(self):
-        self.assert_matches_python(synthetic_stream(seed=3), threshold=0.25)
+    def test_thresholds_are_respected(self):
+        self.assert_matches_python(synthetic_stream(seed=3), threshold=0.25, csi_threshold=0.005)
 
     def test_local_recordings_match_python_detector(self):
         logs = sorted((ROOT / "captures").rglob("csi-serial-*.log"))

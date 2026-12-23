@@ -4,14 +4,15 @@
 
 #include "esp_log.h"
 #include "nvs.h"
-#include "walk_core.h"
 
 static const char *TAG = "settings";
 static const char *NAMESPACE = "walk";
 
 void settings_defaults(walk_settings_t *settings)
 {
-    settings->threshold_db = WALK_DEFAULT_THRESHOLD_DB;
+    settings->rule.threshold_db = WALK_DEFAULT_THRESHOLD_DB;
+    settings->rule.csi_threshold = WALK_DEFAULT_CSI_THRESHOLD;
+    settings->rule.mode = WALK_DEFAULT_MODE;
     settings->quiet_windows = WALK_DEFAULT_QUIET_WINDOWS;
     settings->trigger_enabled = true;
     settings->usb_csi = true;
@@ -19,9 +20,14 @@ void settings_defaults(walk_settings_t *settings)
 
 bool settings_valid(const walk_settings_t *settings)
 {
-    return isfinite(settings->threshold_db) &&
-           settings->threshold_db >= SETTINGS_THRESHOLD_MIN &&
-           settings->threshold_db <= SETTINGS_THRESHOLD_MAX &&
+    const walk_rule_t *rule = &settings->rule;
+    return isfinite(rule->threshold_db) &&
+           rule->threshold_db >= SETTINGS_THRESHOLD_MIN &&
+           rule->threshold_db <= SETTINGS_THRESHOLD_MAX &&
+           isfinite(rule->csi_threshold) &&
+           rule->csi_threshold >= SETTINGS_CSI_THRESHOLD_MIN &&
+           rule->csi_threshold <= SETTINGS_CSI_THRESHOLD_MAX &&
+           rule->mode >= WALK_MODE_BOTH && rule->mode <= WALK_MODE_RSSI &&
            settings->quiet_windows >= SETTINGS_QUIET_MIN &&
            settings->quiet_windows <= SETTINGS_QUIET_MAX;
 }
@@ -35,9 +41,16 @@ void settings_load(walk_settings_t *settings)
     }
     walk_settings_t saved = *settings;
     uint32_t threshold_udb;  /* micro-dB, so the value survives exactly */
-    uint8_t quiet, trigger, usb;
+    uint32_t csi_threshold_e6;
+    uint8_t mode, quiet, trigger, usb;
     if (nvs_get_u32(nvs, "threshold_udb", &threshold_udb) == ESP_OK) {
-        saved.threshold_db = threshold_udb / 1e6;
+        saved.rule.threshold_db = threshold_udb / 1e6;
+    }
+    if (nvs_get_u32(nvs, "csi_thr_e6", &csi_threshold_e6) == ESP_OK) {
+        saved.rule.csi_threshold = csi_threshold_e6 / 1e6;
+    }
+    if (nvs_get_u8(nvs, "mode", &mode) == ESP_OK) {
+        saved.rule.mode = (walk_mode_t)mode;
     }
     if (nvs_get_u8(nvs, "quiet", &quiet) == ESP_OK) {
         saved.quiet_windows = quiet;
@@ -63,8 +76,14 @@ esp_err_t settings_save(const walk_settings_t *settings)
     if (err != ESP_OK) {
         return err;
     }
-    uint32_t threshold_udb = (uint32_t)llround(settings->threshold_db * 1e6);
+    uint32_t threshold_udb = (uint32_t)llround(settings->rule.threshold_db * 1e6);
     err = nvs_set_u32(nvs, "threshold_udb", threshold_udb);
+    if (err == ESP_OK) {
+        err = nvs_set_u32(nvs, "csi_thr_e6", (uint32_t)llround(settings->rule.csi_threshold * 1e6));
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(nvs, "mode", (uint8_t)settings->rule.mode);
+    }
     if (err == ESP_OK) {
         err = nvs_set_u8(nvs, "quiet", (uint8_t)settings->quiet_windows);
     }

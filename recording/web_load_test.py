@@ -1,8 +1,8 @@
 """Check whether web-page polling changes the board's walk sensing.
 
 Run with nobody moving in the room. The test reads the board's USB CSI output
-through four phases and scores every 2 s window with the same rules as the
-board (analysis.walk_detection):
+through four phases and scores every 2 s window with the board's own mode and
+thresholds (analysis.walk_detection):
 
   A1  no HTTP traffic
   B   one client polling /api/status every second, like one open web page
@@ -22,7 +22,8 @@ import threading
 from time import monotonic, sleep
 import urllib.request
 
-from analysis.walk_detection import DEFAULT_THRESHOLD_DB, LiveDetector
+from analysis.walk_detection import (DEFAULT_CSI_THRESHOLD, DEFAULT_THRESHOLD_DB, LiveDetector, describe_rule,
+                                     verdict_text)
 from recording.cli import CONFIG_PATH, open_port, read_chunk, read_config, wait_for_csi
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,12 +65,12 @@ def percentile(values, fraction):
     return ordered[min(len(ordered) - 1, int(fraction * len(ordered)))]
 
 
-def run_phase(port, name, clients, seconds, base_url, threshold, raw_path):
+def run_phase(port, name, clients, seconds, base_url, rule, raw_path):
     stop = threading.Event()
     pollers = [Poller(base_url, stop, load_page=(i == 0)) for i in range(clients)]
     for poller in pollers:
         poller.start()
-    detector = LiveDetector(threshold)
+    detector = LiveDetector(**rule)
     windows, lines, tail = [], 0, b""
     rssi = Counter()
     port.reset_input_buffer()
@@ -88,7 +89,8 @@ def run_phase(port, name, clients, seconds, base_url, threshold, raw_path):
                 if window.score_db is None:
                     text = f"資料不足 {window.filled_bins}/20"
                 else:
-                    text = f"{window.score_db:.3f} dB" + ("  ← 判成走動" if window.walking else "")
+                    text = verdict_text(window.score_db, window.csi_score, window.rssi_over,
+                                        window.csi_over) + ("  ← 判成走動" if window.walking else "")
                 left = deadline - monotonic()
                 print(f"  [{name}] 剩 {left:5.0f} 秒｜{text}", flush=True)
     stop.set()
@@ -103,6 +105,7 @@ def run_phase(port, name, clients, seconds, base_url, threshold, raw_path):
     # The first window can straddle the phase start, so it is left out.
     windows = windows[1:]
     scores = [w.score_db for w in windows if w.score_db is not None]
+    csi_scores = [w.csi_score for w in windows if w.csi_score is not None]
     latencies = [t for p in pollers for t in p.latencies]
     return {
         "phase": name,
@@ -116,11 +119,13 @@ def run_phase(port, name, clients, seconds, base_url, threshold, raw_path):
         "score_median": round(median(scores), 3) if scores else None,
         "score_p95": round(percentile(scores, 0.95), 3) if scores else None,
         "score_max": round(max(scores), 3) if scores else None,
+        "csi_score_median": round(median(csi_scores), 6) if csi_scores else None,
         "http_ok": sum(p.ok for p in pollers),
         "http_failed": sum(p.failed for p in pollers),
         "http_ms_median": round(median(latencies) * 1000) if latencies else None,
         "rssi_values": dict(sorted(rssi.items())),
         "scores": [round(s, 4) for s in scores],
+        "csi_scores": [round(s, 6) for s in csi_scores],
     }
 
 
@@ -134,12 +139,17 @@ def main():
     parser.add_argument("--host", default="csi-walk.local", help="板子的 IP 或主機名稱")
     parser.add_argument("--seconds", type=int, default=120, help="每個階段的秒數")
     parser.add_argument("--delay", type=int, default=60, help="開始前的倒數秒數，讓人離開房間")
-    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_DB)
     args = parser.parse_args()
 
     port_name, _ = read_config(CONFIG_PATH)
     status = board_status(f"http://{args.host}")
     base_url = f"http://{status['wifi']['ip']}"
+    settings = status["settings"]
+    # Firmware from before the CSI score reports neither a mode nor a CSI threshold.
+    rule = {"threshold_db": settings.get("threshold_db", DEFAULT_THRESHOLD_DB),
+            "csi_threshold": settings.get("csi_threshold", DEFAULT_CSI_THRESHOLD),
+            "mode": settings.get("mode", "rssi")}
+    print(describe_rule(**rule))
     print(f"板子 {base_url}，頻道 {status['wifi']['channel']}，AP RSSI {status['wifi']['ap_rssi']} dBm")
 
     out_dir = ROOT / "captures" / f"web-load-{datetime.now():%Y%m%d-%H%M%S}"
@@ -155,7 +165,7 @@ def main():
         for name, label, clients in PHASES:
             print(f"\n=== {name}：{label}，{args.seconds} 秒 ===", flush=True)
             results.append(run_phase(port, name, clients, args.seconds, base_url,
-                                     args.threshold, out_dir / f"csi-serial-{name}.log"))
+                                     rule, out_dir / f"csi-serial-{name}.log"))
     dropped = board_status(base_url)["sensing"]["dropped"]
 
     print("\n階段  網頁數  CSI/秒  完整窗  不足窗  誤判窗  分數中位  P95    最大    HTTP 成功/失敗  延遲中位")
@@ -165,7 +175,7 @@ def main():
               f"{r['score_p95']!s:>5}  {r['score_max']!s:>5}  {r['http_ok']:>7}/{r['http_failed']:<6}  "
               f"{r['http_ms_median']!s:>5} ms")
     print(f"板子累計丟棄 CSI：{dropped}")
-    summary = {"board": status["wifi"], "threshold_db": args.threshold,
+    summary = {"board": status["wifi"], **rule,
                "dropped_after": dropped, "phases": results}
     (out_dir / "web-load-test.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
