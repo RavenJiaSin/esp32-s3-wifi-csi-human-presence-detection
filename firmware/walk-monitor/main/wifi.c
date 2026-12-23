@@ -83,6 +83,9 @@ void wifi_start(wifi_got_ip_cb on_got_ip)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
     ESP_ERROR_CHECK(esp_wifi_start());
+    /* The default saves power by letting the router hold packets back, which delays both the
+     * packets that are measured and the web page. The board runs from USB power. */
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_LOGI(TAG, "joining \"%s\"", CONFIG_WALK_WIFI_SSID);
 }
 

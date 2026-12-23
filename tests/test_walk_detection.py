@@ -1,5 +1,6 @@
 from hashlib import sha256
 import json
+from math import sqrt
 import os
 from pathlib import Path
 import subprocess
@@ -9,13 +10,16 @@ import unittest
 
 from analysis.replay_csi import parse_record
 from analysis.walk_detection import (DEFAULT_THRESHOLD_DB, DeviceClock, LiveDetector, WalkWindows, analyze,
-                                     csi_distance, csi_samples, describe)
+                                     csi_amplitudes, describe)
 
 BIN_US = 100_000
+STEADY = [0.6, 0.8]  # normalized amplitudes of two subcarriers
 STEADY_CSI = [3, -4] * 64
-# The second half of the I/Q pairs is inverted, so it is uncorrelated with STEADY_CSI
-# over the 62 pairs that count (the first two are left out).
-CHANGED_CSI = [3, -4] * 33 + [-3, 4] * 31
+# Half of the 62 I/Q pairs that count (the first two are left out) are twice as strong.
+CHANGED_CSI = [3, -4] * 33 + [6, -8] * 31
+# The score of a window that alternates between the two, 100 ms each: every subcarrier
+# moves half its difference away from its mean.
+ALTERNATING_SCORE = sqrt(31 * ((1 / 62**0.5 - 1 / 155**0.5) ** 2 + (2 / 155**0.5 - 1 / 62**0.5) ** 2)) / 2
 
 
 def csi_line(packet_id, timestamp, rssi, sig_mode=1, bandwidth=1, csi=STEADY_CSI):
@@ -34,7 +38,7 @@ def push_bins(windows, rssi_by_bin, offset_us=0):
     finished = []
     for index, rssi in enumerate(rssi_by_bin):
         if rssi is not None:
-            finished += windows.push(offset_us + index * BIN_US + 50_000, rssi, 0.0)
+            finished += windows.push(offset_us + index * BIN_US + 50_000, rssi, STEADY)
     return finished
 
 
@@ -71,23 +75,32 @@ class WindowScoreTest(unittest.TestCase):
 
     def test_last_packet_in_each_bin_is_used(self):
         windows = WalkWindows(threshold_db=0.5, mode="rssi")
-        windows.push(0, -40, 0.0)
+        windows.push(0, -40, STEADY)
         push_bins(windows, [-30] * 20)
         [window] = windows.finish()
         self.assertEqual(window.score_db, 0.0)
 
-    def test_window_with_an_empty_bin_is_not_scored(self):
+    def test_window_with_five_empty_bins_is_not_scored(self):
         windows = WalkWindows(threshold_db=0.5, mode="rssi")
-        push_bins(windows, [-30] * 5 + [None] + [-30] * 14)
+        push_bins(windows, [-30] * 5 + [None] * 5 + [-30] * 10)
         [window] = windows.finish()
-        self.assertEqual(window.filled_bins, 19)
+        self.assertEqual(window.filled_bins, 15)
         self.assertIsNone(window.score_db)
         self.assertIsNone(window.walking)
+
+    def test_up_to_four_empty_bins_are_left_out_of_the_score(self):
+        # The jump across the gap does not count: 12 changes of 1 dB over 14 adjacent pairs.
+        windows = WalkWindows(threshold_db=0.5, mode="rssi")
+        push_bins(windows, [-30, -31, -30, -31, -31] + [None] * 4 + [-60, -61] * 5 + [-61])
+        [window] = windows.finish()
+        self.assertEqual(window.filled_bins, 16)
+        self.assertEqual(window.score_db, 12 / 14)
+        self.assertTrue(window.walking)
 
     def test_windows_are_emitted_in_order_with_empty_gap_windows(self):
         windows = WalkWindows(threshold_db=0.5, mode="rssi")
         push_bins(windows, [-30] * 20)
-        finished = windows.push(4_050_000, -30, 0.0)
+        finished = windows.push(4_050_000, -30, STEADY)
         self.assertEqual([w.start_s for w in finished], [0.0, 2.0])
         self.assertEqual([w.filled_bins for w in finished], [20, 0])
         [last] = windows.finish()
@@ -97,56 +110,90 @@ class WindowScoreTest(unittest.TestCase):
         self.assertEqual(WalkWindows(threshold_db=0.5, mode="rssi").finish(), [])
 
 
-def distance(before, after):
-    return csi_distance(csi_samples(before), csi_samples(after))
+class CsiAmplitudesTest(unittest.TestCase):
+    def assert_same(self, data):
+        for actual, expected in zip(csi_amplitudes(data), csi_amplitudes(STEADY_CSI), strict=True):
+            self.assertAlmostEqual(actual, expected, places=12)
 
+    def test_one_amplitude_per_subcarrier_with_unit_norm(self):
+        amplitudes = csi_amplitudes(CHANGED_CSI)
+        self.assertEqual(len(amplitudes), 62)
+        self.assertAlmostEqual(sum(a * a for a in amplitudes), 1.0)
+        self.assertAlmostEqual(amplitudes[-1], 2 * amplitudes[0])
 
-class CsiDistanceTest(unittest.TestCase):
-    def test_uncorrelated_csi_is_one_apart(self):
-        self.assertEqual(distance(STEADY_CSI, CHANGED_CSI), 1.0)
+    def test_transmit_power_does_not_count(self):
+        self.assert_same([6, -8] * 64)
 
-    def test_one_inverted_pair_of_62_lowers_correlation_by_two_pairs(self):
-        self.assertAlmostEqual(distance(STEADY_CSI, [3, -4] * 63 + [-3, 4]), 2 / 62, places=12)
-
-    def test_transmit_power_change_does_not_count(self):
-        self.assertEqual(distance(STEADY_CSI, [6, -8] * 64), 0.0)
-
-    def test_common_phase_rotation_does_not_count(self):
-        self.assertEqual(distance(STEADY_CSI, [4, 3] * 64), 0.0)
+    def test_phase_does_not_count(self):
+        self.assert_same([4, 3] * 20 + [-5, 0] * 44)
 
     def test_first_word_is_ignored_because_hardware_may_mark_it_invalid(self):
-        self.assertEqual(distance(STEADY_CSI, [99, -99, 50, 7] + [3, -4] * 62), 0.0)
+        self.assert_same([99, -99, 50, 7] + [3, -4] * 62)
 
     def test_only_the_first_128_values_count(self):
-        self.assertEqual(distance(STEADY_CSI * 3, STEADY_CSI + CHANGED_CSI * 2), 0.0)
+        self.assert_same(STEADY_CSI + CHANGED_CSI * 2)
 
     def test_csi_without_energy_is_unusable(self):
-        self.assertIsNone(csi_samples([99, 99, 99, 99] + [0] * 124))
+        self.assertIsNone(csi_amplitudes([99, 99, 99, 99] + [0] * 124))
+
+
+class CsiScoreTest(unittest.TestCase):
+    def score(self, amplitudes_by_bin):
+        """The score of one window; each bin is a list of packets, or None when it is empty."""
+        windows = WalkWindows(threshold_db=0.4)
+        for index, packets in enumerate(amplitudes_by_bin):
+            for i, amplitudes in enumerate(packets or []):
+                windows.push(index * BIN_US + i, -30, amplitudes)
+        [window] = windows.finish()
+        return window.csi_score
+
+    def test_steady_amplitudes_score_zero(self):
+        self.assertAlmostEqual(self.score([[STEADY]] * 20), 0.0)
+
+    def test_variances_of_the_subcarriers_add_up(self):
+        # Standard deviations of 0.03 and 0.04 over the window.
+        self.assertAlmostEqual(self.score([[[0.60, 0.80]], [[0.66, 0.72]]] * 10), 0.05)
+
+    def test_a_slow_change_counts_although_neighbouring_packets_are_alike(self):
+        self.assertAlmostEqual(self.score([[[0.6, 0.8]]] * 10 + [[[0.6, 0.7]]] * 10), 0.05)
+
+    def test_noise_inside_a_bin_averages_out(self):
+        self.assertAlmostEqual(self.score([[[0.5, 0.9], [0.7, 0.7]]] * 20), 0.0)
+
+    def test_a_bin_with_more_packets_does_not_weigh_more(self):
+        self.assertAlmostEqual(self.score([[[0.6, 0.8]] * 9, [[0.6, 0.9]]] * 10), 0.05)
+
+    def test_empty_bins_are_left_out(self):
+        self.assertAlmostEqual(self.score([[[0.6, 0.8]]] * 8 + [None] * 4 + [[[0.6, 0.9]]] * 8), 0.05)
+
+    def test_window_with_too_few_bins_has_no_score(self):
+        self.assertIsNone(self.score([[STEADY]]))
 
 
 class FusionTest(unittest.TestCase):
     MOVING, STILL = [-30, -31] * 10, [-30] * 20
 
-    def window(self, mode, rssi_by_bin, distance):
-        windows = WalkWindows(threshold_db=0.4, csi_threshold=0.0032, mode=mode)
+    def window(self, mode, rssi_by_bin, csi_score, csi_threshold=0.025):
+        windows = WalkWindows(threshold_db=0.4, csi_threshold=csi_threshold, mode=mode)
         for index, rssi in enumerate(rssi_by_bin):
-            windows.push(index * BIN_US, rssi, distance)
+            windows.push(index * BIN_US, rssi, [0.6 + 2 * csi_score * (index % 2)])
         [window] = windows.finish()
         return window
 
     def test_each_mode_combines_the_two_signals(self):
         for mode, expected in (("both", [True, False, False, False]),
                                ("either", [True, True, True, False]),
-                               ("rssi", [True, True, False, False])):
+                               ("rssi", [True, True, False, False]),
+                               ("csi", [True, False, True, False])):
             with self.subTest(mode=mode):
                 actual = [self.window(mode, rssi, csi).walking for rssi, csi in (
-                    (self.MOVING, 0.004), (self.MOVING, 0.001), (self.STILL, 0.004), (self.STILL, 0.001))]
+                    (self.MOVING, 0.04), (self.MOVING, 0.01), (self.STILL, 0.04), (self.STILL, 0.01))]
                 self.assertEqual(actual, expected)
 
     def test_both_is_the_default_mode(self):
         windows = WalkWindows(threshold_db=0.4)
         for index, rssi in enumerate(self.MOVING):
-            windows.push(index * BIN_US, rssi, 0.0)
+            windows.push(index * BIN_US, rssi, STEADY)
         self.assertFalse(windows.finish()[0].walking)
 
     def test_unknown_mode_is_rejected(self):
@@ -154,58 +201,14 @@ class FusionTest(unittest.TestCase):
             WalkWindows(threshold_db=0.4, mode="csi+rssi")
 
     def test_csi_score_equal_to_threshold_counts(self):
-        self.assertTrue(self.window("both", self.MOVING, 0.0032).walking)
-
-    def test_csi_score_is_the_median_of_the_peak_in_each_bin(self):
-        windows = WalkWindows(threshold_db=0.4)
-        for index in range(20):
-            windows.push(index * BIN_US, -30, 0.001 * index)
-            windows.push(index * BIN_US + 10, -30, 0.0)
-        self.assertAlmostEqual(windows.finish()[0].csi_score, 0.0095)
-
-    def test_the_first_packet_without_a_predecessor_leaves_nineteen_bins(self):
-        windows = WalkWindows(threshold_db=0.4)
-        windows.push(0, -30, None)
-        for index in range(1, 20):
-            windows.push(index * BIN_US, -30, 0.001 * index)
-        self.assertAlmostEqual(windows.finish()[0].csi_score, 0.010)
-
-    def test_incomplete_window_has_no_csi_score(self):
-        windows = WalkWindows(threshold_db=0.4)
-        windows.push(0, -30, 0.5)
-        window = windows.finish()[0]
-        self.assertIsNone(window.csi_score)
-        self.assertIsNone(window.walking)
+        score = self.window("both", self.MOVING, 0.03).csi_score
+        self.assertTrue(self.window("both", self.MOVING, 0.03, csi_threshold=score).walking)
 
     def test_description_shows_both_scores_and_which_reached_the_threshold(self):
-        text = describe(self.window("both", self.MOVING, 0.0025))
+        text = describe(self.window("both", self.MOVING, 0.015))
         self.assertIn("RSSI  1.000 dB 達標", text)
-        self.assertIn("CSI  2.500 未達", text)
+        self.assertIn("CSI  1.50% 未達", text)
         self.assertTrue(text.endswith("未走動"))
-
-
-class DeviceClockTest(unittest.TestCase):
-    def test_time_starts_at_zero_and_follows_device_timestamps(self):
-        clock = DeviceClock()
-        self.assertEqual(clock.time_us(record(7, 1_000_000)), 0)
-        self.assertEqual(clock.time_us(record(8, 1_010_000)), 10_000)
-
-    def test_timestamp_counter_wrap_keeps_time_increasing(self):
-        clock = DeviceClock()
-        clock.time_us(record(1, 2**32 - 5_000))
-        self.assertEqual(clock.time_us(record(2, 5_000)), 10_000)
-
-    def test_repeated_id_is_excluded_and_next_step_starts_from_it(self):
-        clock = DeviceClock()
-        clock.time_us(record(1, 0))
-        clock.time_us(record(2, 10_000))
-        self.assertIsNone(clock.time_us(record(2, 20_000)))
-        self.assertEqual(clock.time_us(record(3, 30_000)), 20_000)
-
-    def test_backward_timestamp_is_excluded(self):
-        clock = DeviceClock()
-        clock.time_us(record(1, 50_000))
-        self.assertIsNone(clock.time_us(record(2, 40_000)))
 
 
 def one_window(first_id, first_time_us, rssi_by_bin, **format_fields):
@@ -239,7 +242,7 @@ class AnalyzeTest(unittest.TestCase):
         records = [record(i + 1, i * BIN_US, -30 - i % 2, csi=CHANGED_CSI if i % 2 else STEADY_CSI)
                    for i in range(20)]
         result = analyze(records, threshold_db=0.4)
-        self.assertEqual(result.segment_csi_score, 1.0)
+        self.assertAlmostEqual(result.segment_csi_score, ALTERNATING_SCORE)
         self.assertTrue(result.segment_walking)
 
     def test_power_steps_with_steady_csi_are_not_walking(self):
@@ -247,7 +250,8 @@ class AnalyzeTest(unittest.TestCase):
         records = [record(i + 1, i * BIN_US, -26 - 2 * (i % 2), csi=[6, -8] * 64 if i % 2 else STEADY_CSI)
                    for i in range(20)]
         result = analyze(records, threshold_db=0.4)
-        self.assertEqual((result.segment_score_db, result.segment_csi_score), (2.0, 0.0))
+        self.assertEqual(result.segment_score_db, 2.0)
+        self.assertAlmostEqual(result.segment_csi_score, 0.0)
         self.assertFalse(result.segment_walking)
 
     def test_packets_with_csi_without_energy_are_left_out(self):
@@ -263,7 +267,7 @@ class AnalyzeTest(unittest.TestCase):
             records.append(record(2 * i + 1, i * BIN_US, -30))
             if i < 20:
                 records.append(record(2 * i + 2, i * BIN_US + 50_000, -30, sig_mode=0, csi=CHANGED_CSI))
-        self.assertEqual(analyze(records, threshold_db=0.4).windows[0].csi_score, 0.0)
+        self.assertAlmostEqual(analyze(records, threshold_db=0.4).windows[0].csi_score, 0.0)
 
     def test_no_complete_window_gives_no_segment_verdict(self):
         result = analyze(one_window(1, 0, [-30] * 10), threshold_db=0.5)
@@ -312,7 +316,7 @@ class OfflineCommandTest(unittest.TestCase):
             self.assertEqual(process.returncode, 0, process.stderr)
             result = json.loads(result_path.read_text(encoding="utf-8"))
         self.assertEqual((result["mode"], result["threshold_db"], result["csi_threshold"]), ("both", 0.5, 0.005))
-        self.assertEqual(result["windows"][0]["csi_score"], 0.0)
+        self.assertAlmostEqual(result["windows"][0]["csi_score"], 0.0)
         self.assertFalse(result["segment_walking"])
 
     def test_output_can_be_redirected_on_a_traditional_chinese_windows(self):

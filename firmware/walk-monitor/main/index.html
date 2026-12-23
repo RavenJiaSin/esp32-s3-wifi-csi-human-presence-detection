@@ -4,26 +4,59 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>走動感測</title>
+<script id="theme-core">
+/* In the head, so that the page never shows in the wrong colours first. The choice is kept per
+ * browser: system, light or dark. */
+const theme = {
+  choice: "system",
+  system: matchMedia("(prefers-color-scheme: dark)"),
+  apply() {
+    const dark = theme.choice === "system" ? theme.system.matches : theme.choice === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  },
+  choose(choice) {
+    theme.choice = choice;
+    try { localStorage.setItem("walk-theme", choice); } catch { /* not remembered */ }
+    theme.apply();
+  },
+};
+try {
+  const saved = localStorage.getItem("walk-theme");
+  if (saved === "light" || saved === "dark") theme.choice = saved;
+} catch { /* storage is blocked: follow the system */ }
+theme.system.addEventListener("change", theme.apply);
+theme.apply();
+</script>
 <style>
 :root {
-  --paper: #EEF1F3; --ink: #1C2A33; --soft: #5B6B76; --line: #CBD3D9;
-  --idle: #2E7D5B; --walking: #C8372D; --lost: #B7791F; --waiting: #6B7A86;
-  --over: #2F4452; --under: #A3B4BF;
-  --state: var(--waiting);
+  color-scheme: light;
+  --paper: #EEF1F3; --surface: #fff; --ink: #1C2A33; --on-ink: #fff; --soft: #5B6B76; --line: #CBD3D9;
+  --idle: #2E7D5B; --walking: #C8372D; --lost: #8F5E12;
+  --over: #2F4452; --under: #A3B4BF; --focus: #3A7BD5;
+  /* the band across the top carries white text, so it stays the same in both colour schemes */
+  --band-idle: #2E7D5B; --band-walking: #C8372D; --band-lost: #96620F; --band-waiting: #5E6D79;
+  --state: var(--band-waiting);
+  --side: max(clamp(16px, 5vw, 48px), calc((100% - 1080px) / 2 + 48px));  /* lines up with main */
   font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
   color: var(--ink); background: var(--paper);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #12191E; --surface: #1B252C; --ink: #E6ECF0; --on-ink: #12191E; --soft: #9DADB8; --line: #34424C;
+  --idle: #3FA37A; --walking: #EE6A5E; --lost: #E0A84A;
+  --over: #C5D3DC; --under: #566873; --focus: #7FB0F2;
 }
 * { box-sizing: border-box; }
 body { margin: 0; line-height: 1.55; font-size: 16px; }
 .num { font-variant-numeric: tabular-nums; }
 header {
-  background: var(--state); color: #fff; padding: 28px clamp(16px, 5vw, 48px) 24px;
+  background: var(--state); color: #fff; padding: 28px var(--side) 24px;
   transition: background-color .3s;
 }
 @media (prefers-reduced-motion: reduce) { header { transition: none; } }
 header h1 { margin: 0; font-size: clamp(40px, 9vw, 72px); line-height: 1.05; font-weight: 700; letter-spacing: .02em; }
 header p { margin: 10px 0 0; font-size: 15px; opacity: .92; }
-#offline { display: none; background: var(--ink); color: #fff; padding: 10px clamp(16px, 5vw, 48px); font-size: 15px; }
+#offline { display: none; background: var(--ink); color: var(--on-ink); padding: 10px var(--side); font-size: 15px; }
 main { max-width: 1080px; margin: 0 auto; padding: 24px clamp(16px, 5vw, 48px) 48px; }
 h2 { font-size: 18px; margin: 0 0 4px; }
 .hint { color: var(--soft); font-size: 14px; margin: 0 0 12px; }
@@ -31,7 +64,7 @@ section { margin-top: 28px; }
 .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-size: 14px; margin: 12px 0 4px; }
 .chart-head b { font-weight: 600; }
 .chart-head span { color: var(--soft); }
-.chart { width: 100%; height: 120px; display: block; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.chart { width: 100%; height: 120px; display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 #verdict-chart { height: 40px; }
 #readout { font-size: 15px; margin: 10px 0 0; min-height: 1.55em; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--soft); margin-top: 8px; }
@@ -51,14 +84,14 @@ dd { margin: 0; }
 form { display: grid; gap: 14px; margin-top: 4px; }
 label { display: grid; gap: 4px; font-size: 15px; }
 label small { color: var(--soft); font-size: 13px; }
-input[type=number], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 10em; background: #fff; color: var(--ink); }
+input[type=number], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 10em; background: var(--surface); color: var(--ink); }
 select { width: 100%; max-width: 22em; }
 .check { display: flex; align-items: center; gap: 10px; }
 .check input { width: 20px; height: 20px; accent-color: var(--ink); }
-button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; justify-self: start; }
+button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--ink); color: var(--on-ink); cursor: pointer; justify-self: start; }
 button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 3px solid #3A7BD5; outline-offset: 2px; }
-button.plain { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+button.plain { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
 [hidden] { display: none !important; }
 .cal-step { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .cal-step b { font-weight: 600; }
@@ -73,6 +106,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 16p
 th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 600; font-size: 14px; }
 td small { display: block; color: var(--soft); font-size: 13px; }
+td + td small { white-space: nowrap; }
 tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10px; font-weight: 600; }
 #cal-verdict { margin: 14px 0 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
@@ -91,8 +125,34 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10p
 #viewer::backdrop { background: rgb(28 42 51 / .7); }
 #viewer h2 { margin: 0 0 12px; }
 #viewer dl { margin-top: 14px; }
-a.button { font-weight: 600; padding: 10px 18px; border-radius: 6px; background: var(--ink); color: #fff; text-decoration: none; }
-button.danger { background: var(--walking); color: #fff; box-shadow: none; }
+a.button { font-weight: 600; padding: 10px 18px; border-radius: 6px; background: var(--ink); color: var(--on-ink); text-decoration: none; }
+button.danger { background: var(--band-walking); color: #fff; box-shadow: none; }
+nav { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line); }
+nav > div { max-width: 1080px; margin: 0 auto; padding: 0 clamp(16px, 5vw, 48px); display: flex; align-items: center; gap: 4px 20px; }
+#nav-state { font-weight: 600; font-size: 15px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+#nav-state .dot { background: var(--state); }
+nav ul { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; flex: 1; }
+nav li { display: block; padding: 0; border: 0; }
+nav a { display: block; padding: 12px 10px; font-size: 15px; color: var(--soft); text-decoration: none; white-space: nowrap; }
+nav a:hover { color: var(--ink); }
+nav :focus-visible { outline-offset: -3px; }
+#sound { padding: 6px 12px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 760px) { #nav-state { display: none; } nav ul { gap: 0; } nav a { padding: 12px 5px; font-size: 14px; } nav > div { gap: 8px; } #sound { padding: 6px 8px; } }
+section { scroll-margin-top: 76px; }
+.meter { display: grid; grid-template-columns: 7.5em 1fr 15em; gap: 4px 16px; align-items: center; margin-top: 10px; font-size: 15px; }
+.meter b { font-weight: 600; }
+.meter.unused { opacity: .55; }
+.track { position: relative; height: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
+.track i { position: absolute; inset: 2px auto 2px 2px; border-radius: 0 3px 3px 0; max-width: calc(100% - 4px); }
+.track::after { content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px; border-left: 2px solid var(--ink); }
+@media (max-width: 760px) { .meter { grid-template-columns: 1fr auto; } .meter .track { grid-column: 1 / -1; grid-row: 2; } }
+.stats { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0; }
+.stats div { display: flex; flex-direction: column-reverse; }
+.stats dd { font-size: 26px; font-weight: 700; line-height: 1.25; }
+.stats dt { font-size: 14px; }
+@media (max-width: 760px) { .stats { gap: 8px 24px; } .stats dd { font-size: 21px; } }
+#activity-chart text { font-size: 12px; fill: var(--soft); }
+#activity-chart { height: 140px; margin-top: 12px; }
 #saved { font-size: 14px; color: var(--soft); min-height: 1.4em; margin: 0; }
 </style>
 </head>
@@ -102,13 +162,27 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
   <p id="since" class="num">正在讀取板子狀態</p>
 </header>
 <div id="offline" role="alert">連不到板子。確認這台裝置和板子在同一個 Wi-Fi，頁面會自動重試。</div>
+<nav aria-label="頁面區塊"><div>
+  <span id="nav-state"><i class="dot"></i><span id="nav-text">連線中</span></span>
+  <ul>
+    <li><a href="#now">即時</a></li><li><a href="#activity">活動</a></li><li><a href="#photo-section">相片</a></li>
+    <li><a href="#calibration">校準</a></li><li><a href="#event-section">事件</a></li><li><a href="#settings-section">設定</a></li>
+  </ul>
+  <button type="button" id="sound" class="plain" aria-pressed="false">提示音：關</button>
+</div></nav>
 <main>
+  <section id="now">
+    <h2>現在</h2>
+    <p class="hint">剛才 2 秒的變化，直線是門檻。長條超過直線，就是那個訊號達門檻。</p>
+    <div class="meter num" id="meter-rssi"><b>RSSI</b><div class="track"><i></i></div><span></span></div>
+    <div class="meter num" id="meter-csi"><b>CSI</b><div class="track"><i></i></div><span></span></div>
+  </section>
   <section>
     <h2>最近 2 分鐘</h2>
-    <p class="hint">每根長條是一個 2 秒視窗，三張圖的時間對齊。虛線是各自的門檻，深色代表那個訊號達門檻。最下面的色帶是合併後的最後判定。</p>
+    <p class="hint">每根長條是一個 2 秒視窗，三張圖的時間對齊。虛線是各自的門檻，長條碰到虛線就換成醒目的顏色，代表那個訊號達門檻。最下面的色帶是這 2 秒內的最後判定，板子每 0.5 秒重新判定一次。</p>
     <div class="chart-head"><b>RSSI 變化（dB）</b><span id="rssi-threshold" class="num"></span></div>
     <svg id="rssi-chart" class="chart" role="img" aria-label="最近 2 分鐘的 RSSI 分數"></svg>
-    <div class="chart-head"><b>CSI 變化（×10⁻³）</b><span id="csi-threshold" class="num"></span></div>
+    <div class="chart-head"><b>CSI 振幅變化（%）</b><span id="csi-threshold" class="num"></span></div>
     <svg id="csi-chart" class="chart" role="img" aria-label="最近 2 分鐘的 CSI 分數"></svg>
     <div class="chart-head"><b>最後判定</b><span id="mode-hint"></span></div>
     <svg id="verdict-chart" class="chart" role="img" aria-label="最近 2 分鐘的最後判定"></svg>
@@ -120,8 +194,23 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
       <span><i style="background:var(--idle)"></i>未走動</span>
       <span><i style="background:var(--line)"></i>資料不足</span>
     </div>
+    <div class="actions">
+      <button type="button" id="save-log" class="plain">下載紀錄（CSV）</button>
+      <p class="hint num" id="log-count" style="margin:0;align-self:center"></p>
+    </div>
   </section>
-  <section>
+  <section id="activity">
+    <h2>過去 24 小時</h2>
+    <p class="hint" id="activity-hint">正在讀取。</p>
+    <dl class="stats num">
+      <div><dt>走動次數</dt><dd id="total-starts">–</dd></div>
+      <div><dt>走動時間</dt><dd id="total-walking">–</dd></div>
+      <div><dt>上次走動</dt><dd id="last-walk">–</dd></div>
+    </dl>
+    <svg id="activity-chart" class="chart num" role="img" aria-label="過去 24 小時的走動時間"></svg>
+    <p id="activity-readout" class="num" style="font-size:15px;margin:10px 0 0"></p>
+  </section>
+  <section id="photo-section">
     <h2>相片</h2>
     <p class="hint" id="photo-hint"></p>
     <div id="photo-bar">
@@ -153,7 +242,7 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
     <div id="cal-plots" hidden>
       <div class="chart-head"><b>RSSI 變化（dB）</b><span id="cal-rssi-cut" class="num"></span></div>
       <svg id="cal-rssi" class="chart strip" role="img" aria-label="各步驟的 RSSI 分數分布"></svg>
-      <div class="chart-head"><b>CSI 變化（×10⁻³）</b><span id="cal-csi-cut" class="num"></span></div>
+      <div class="chart-head"><b>CSI 振幅變化（%）</b><span id="cal-csi-cut" class="num"></span></div>
       <svg id="cal-csi" class="chart strip" role="img" aria-label="各步驟的 CSI 分數分布"></svg>
       <p class="hint" style="margin-top:8px">每個點是一個 2 秒視窗，越右邊變化越大。綠點都在虛線左邊、紅點都在右邊，就代表分得開。超過門檻 5 倍的點畫在最右邊。</p>
     </div>
@@ -162,15 +251,17 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
       <tbody></tbody>
     </table>
     <p id="cal-verdict" role="status"></p>
+    <p id="cal-csi-note" class="hint num" style="margin:8px 0 0" hidden></p>
     <div class="actions">
       <button type="button" id="cal-apply" hidden>套用建議</button>
       <button type="button" id="cal-undo" class="plain" hidden>改回原本門檻</button>
       <button type="button" id="cal-verify" class="plain">驗證目前設定</button>
       <button type="button" id="cal-restart" class="plain" hidden>重新校準</button>
+      <button type="button" id="cal-save" class="plain" hidden>下載校準資料（CSV）</button>
     </div>
   </section>
   <div class="cols">
-    <section>
+    <section id="event-section">
       <h2>事件</h2>
       <p class="hint">最新的在最上面，最多保留 30 筆，重開機後清空。</p>
       <ol id="events"><li class="empty">還沒有事件。</li></ol>
@@ -184,30 +275,40 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
           <dt>觸發輸出</dt><dd id="trigger">–</dd>
           <dt>Wi-Fi</dt><dd id="wifi">–</dd>
           <dt>開機時間</dt><dd id="uptime">–</dd>
+          <dt>記憶體</dt><dd id="heap">–</dd>
         </dl>
       </section>
-      <section>
+      <section id="settings-section">
         <h2>設定</h2>
+        <label style="margin:4px 0 20px">外觀
+          <select id="theme">
+            <option value="system">跟隨系統</option>
+            <option value="light">淺色</option>
+            <option value="dark">深色</option>
+          </select>
+          <small>選了立即生效，只套用在這台裝置的瀏覽器。</small>
+        </label>
         <form id="settings">
           <label>判定方式
             <select name="mode">
               <option value="both">RSSI 和 CSI 都達門檻</option>
               <option value="either">RSSI 或 CSI 達門檻</option>
               <option value="rssi">只看 RSSI</option>
+              <option value="csi">只看 CSI</option>
             </select>
-            <small>都達門檻誤報較少，任一達門檻漏報較少。</small>
+            <small>都達門檻誤報較少，任一達門檻漏報較少。只看一個訊號時，另一個的門檻不會用到。</small>
           </label>
           <label>RSSI 門檻（dB）
             <input type="number" name="threshold" min="0.05" max="5" step="0.01" required>
             <small>預設 0.4，代表 2 秒內至少 8 次 1 dB 跳動。</small>
           </label>
-          <label>CSI 門檻（×10⁻³）
-            <input type="number" name="csi_threshold" min="0.1" max="100" step="0.01" required>
-            <small>預設 3.2 是暫定值，請用上方的校準找出適合這個場地的值。</small>
+          <label>CSI 門檻（%）
+            <input type="number" name="csi_threshold" min="0.01" max="50" step="0.01" required>
+            <small>2 秒內 CSI 振幅變化的幅度。預設 2.5 是暫定值，請用上方的校準找出適合這個場地的值。</small>
           </label>
           <label>停止判定
             <input type="number" name="quiet" min="1" max="30" step="1" required>
-            <small id="quiet-hint">連續幾個 2 秒視窗未達門檻，才算停止走動。</small>
+            <small id="quiet-hint">持續幾個 2 秒未達門檻，才算停止走動。</small>
           </label>
           <label class="check"><input type="checkbox" name="trigger">走動時開啟觸發輸出</label>
           <label class="check"><input type="checkbox" name="auto_photo">走動時自動拍照</label>
@@ -234,17 +335,21 @@ button.danger { background: var(--walking); color: #fff; box-shadow: none; }
 </dialog>
 <script id="calibration-core">
 /* Calibration arithmetic, free of the page so host_test/test_calibration.mjs can run it.
- * A window is {score, csi} as in /api/status; steps are {idle, walk} lists of windows. */
+ * A window is {score, csi, steady} as in /api/status; steps are {idle, walk} lists of windows. */
 const CAL = {
   windows: 30, min_complete: 20, lead_s: 15, window_s: 2,
   max_error: 0.2,             // worse than this and no threshold is offered
-  modes: ["both", "rssi", "either"],  // order of preference when equally good
+  folds: 5,                   // parts of each step that take turns as the test for the expected errors
+  modes: ["both", "rssi", "csi", "either"],  // order of preference when equally good
 };
 
 function decide(rule, win) {
   const rssi = win.score >= rule.threshold_db, csi = win.csi >= rule.csi_threshold;
-  return rule.mode === "both" ? rssi && csi : rule.mode === "either" ? rssi || csi : rssi;
+  return rule.mode === "both" ? rssi && csi : rule.mode === "either" ? rssi || csi : rule.mode === "csi" ? csi : rssi;
 }
+
+/* Whether a mode looks at a signal at all; the other one's threshold then has no effect. */
+const uses = (mode, signal) => mode === signal || mode === "both" || mode === "either";
 
 /* error is the mean of the missed share and the false alarm share. */
 function tally(rule, steps) {
@@ -258,7 +363,7 @@ function tally(rule, steps) {
 function cuts(values, unit, low, high) {
   const sorted = [...new Set(values)].sort((a, b) => a - b);
   const round = v => Number((Math.min(high, Math.max(low, v)) / unit).toFixed(2)) * unit;
-  const digits = unit === 1 ? 2 : 5;
+  const digits = unit === 1 ? 2 : 4;
   const middles = sorted.slice(1).map((v, i) => (v + sorted[i]) / 2);
   return [...new Set((middles.length ? middles : sorted).map(v => Number(round(v).toFixed(digits))))];
 }
@@ -288,32 +393,82 @@ function judgeCut(steps, value, cut, unit) {
 /* Best thresholds for each mode: fewest errors. Equally good pairs are common, because one
  * signal can hide a useless cut of the other, so the cuts must then separate well on their
  * own, and last lie far from the nearest windows so that small changes do not flip them. */
-function suggest(steps) {
+function bestRules(steps) {
   const all = [...steps.idle, ...steps.walk];
   const score = w => w.score, csi = w => w.csi;
   const scoreScale = scale(steps, score), csiScale = scale(steps, csi);
   const scoreCuts = cuts(all.map(score), 1, 0.05, 5).map(cut => judgeCut(steps, score, cut, scoreScale));
-  const csiCuts = cuts(all.map(csi), 0.001, 0.0001, 0.1).map(cut => judgeCut(steps, csi, cut, csiScale));
+  const csiCuts = cuts(all.map(csi), 0.01, 0.0001, 0.5).map(cut => judgeCut(steps, csi, cut, csiScale));
   const better = (a, b) => {
     for (const key of ["error", "wrong"]) if (Math.abs(a[key] - b[key]) > 1e-9) return a[key] < b[key];
     return a.gap > b.gap;
   };
-  const options = CAL.modes.map(mode => {
+  return CAL.modes.map(mode => {
     let best = null;
-    for (const r of scoreCuts) {
-      for (const c of mode === "rssi" ? csiCuts.slice(0, 1) : csiCuts) {
+    const byRssi = uses(mode, "rssi"), byCsi = uses(mode, "csi");
+    for (const r of byRssi ? scoreCuts : scoreCuts.slice(0, 1)) {
+      for (const c of byCsi ? csiCuts : csiCuts.slice(0, 1)) {
         const rule = { mode, threshold_db: r.cut, csi_threshold: c.cut };
         const counts = tally(rule, steps);
         const option = { rule, counts, error: counts.error,
-                         wrong: mode === "rssi" ? r.wrong : r.wrong + c.wrong,
-                         gap: mode === "rssi" ? r.gap : r.gap + c.gap };
+                         wrong: (byRssi ? r.wrong : 0) + (byCsi ? c.wrong : 0),
+                         gap: (byRssi ? r.gap : 0) + (byCsi ? c.gap : 0) };
         if (!best || better(option, best)) best = option;
       }
     }
     return best;
   });
+}
+
+/* The errors that thresholds chosen this way make on windows that had no part in choosing them:
+ * each part of the steps in turn is judged by thresholds from the other parts. The parts are runs
+ * of neighbouring windows, because neighbours resemble each other. */
+function expectedErrors(steps) {
+  const split = (list, part, inside) => list.filter((_, i) => (Math.floor(i * CAL.folds / list.length) === part) === inside);
+  const pick = (part, inside) => ({ idle: split(steps.idle, part, inside), walk: split(steps.walk, part, inside) });
+  const sums = CAL.modes.map(() => ({ missed: 0, walk: 0, alarms: 0, idle: 0 }));
+  for (let part = 0; part < CAL.folds; part++) {
+    const judged = pick(part, true);
+    bestRules(pick(part, false)).forEach((option, i) => {
+      const counts = tally(option.rule, judged);
+      for (const key of Object.keys(sums[i])) sums[i][key] += counts[key];
+    });
+  }
+  return sums.map(c => ({ ...c, error: (c.missed / c.walk + c.alarms / c.idle) / 2 }));
+}
+
+/* Each option has the errors on the recorded windows (counts) and those to expect later (expected).
+ * The former decide between the modes, as in simulations the latter chose no better, but they
+ * are too good to be true; so expected decides whether the site is usable at all. */
+function suggest(steps) {
+  const expected = expectedErrors(steps);
+  const options = bestRules(steps).map((option, i) => ({ ...option, expected: expected[i] }));
   const best = options.reduce((a, b) => b.error < a.error - 1e-9 ? b : a);
-  return { options, best, separable: best.error <= CAL.max_error };
+  return { options, best, separable: best.expected.error <= CAL.max_error };
+}
+
+/* How often a walking window scores higher than an idle one: 1 is perfect, 0.5 a guess. */
+function separation(idle, walk) {
+  let wins = 0;
+  for (const w of walk) for (const i of idle) wins += w > i ? 1 : w === i ? 0.5 : 0;
+  return wins / (idle.length * walk.length);
+}
+
+/* Compares the CSI score in use with the one that leaves out short jumps (steady). better names one
+ * only when it wins in 95% of random redraws of the windows, so that luck rarely decides. */
+function compareCsi(steps) {
+  let seed = 1;
+  const draw = list => list.map(() => list[(seed = seed * 48271 % 2147483647) % list.length]);
+  const both = (idle, walk) => ["csi", "steady"].map(key => separation(idle.map(w => w[key]), walk.map(w => w[key])));
+  const [csi, steady] = both(steps.idle, steps.walk);
+  const draws = 400;
+  let steadyWins = 0, csiWins = 0;
+  for (let n = 0; n < draws; n++) {
+    const [a, b] = both(draw(steps.idle), draw(steps.walk));
+    if (b > a) steadyWins++;
+    if (a > b) csiWins++;
+  }
+  return { csi, steady, better: steadyWins >= draws * 0.95 ? "steady" : csiWins >= draws * 0.95 ? "csi" : null };
 }
 
 /* A step is timed by the board's own clock, so a page that sleeps (a locked phone) can still
@@ -340,10 +495,66 @@ function collectStep(step, status) {
   return last >= step.from - CAL.window_s ? "recording" : "lead";
 }
 </script>
+<script id="page-core">
+/* Arithmetic free of the page, so host_test/test_page_core.mjs can run it. */
+function duration(seconds) {
+  const s = Math.round(seconds);
+  const parts = [[86400, "天"], [3600, "小時"], [60, "分"], [1, "秒"]];
+  const i = Math.max(parts.findIndex(([size]) => s >= size), 0);
+  if (s < 60) return `${s} 秒`;
+  return `${Math.floor(s / parts[i][0])} ${parts[i][1]} ${Math.floor(s % parts[i][0] / parts[i + 1][0])} ${parts[i + 1][1]}`;
+}
+
+const DAY_BINS = 144;
+
+/* The last 24 hours of /api/activity, oldest first, with group bins to a column. now and the
+ * from and to of a column are clock times in ms; the newest bin is still filling up. */
+function activityColumns(d, now, group) {
+  const last = Math.floor(d.uptime_s / d.bin_s), columns = [];
+  for (let bin = last - DAY_BINS + 1; bin <= last; bin += group) {
+    const column = { from: now - (d.uptime_s - bin * d.bin_s) * 1000, walking_s: 0, sensed_s: 0, starts: 0 };
+    column.to = column.from + group * d.bin_s * 1000;
+    for (let i = bin - d.first; i < bin - d.first + group; i++) {
+      for (const key of ["walking_s", "sensed_s", "starts"]) column[key] += d[key][i] || 0;
+    }
+    columns.push(column);
+  }
+  return columns;
+}
+
+function activityTotals(d) {
+  const sum = list => list.reduce((a, b) => a + b, 0);
+  return { walking_s: sum(d.walking_s), sensed_s: sum(d.sensed_s), starts: sum(d.starts) };
+}
+
+function csvText(rows) {
+  const cell = v => /[",\r\n]/.test(v = v === null || v === undefined ? "" : String(v)) ? `"${v.replaceAll('"', '""')}"` : v;
+  return "\ufeff" + rows.map(row => row.map(cell).join(",") + "\r\n").join("");
+}
+
+/* Whether walking began since the last status, going by the board's events: a page in the background
+ * is updated so rarely that the state alone would miss a short walk. seen = {uptime, seq}, with
+ * seq null at first, so that opening the page reports nothing. */
+function walkBegan(seen, d) {
+  const last = d.uptime_s < seen.uptime ? 0 : seen.seq;  // a lower uptime means a restart
+  seen.uptime = d.uptime_s;
+  seen.seq = d.events.length ? d.events[0].seq : 0;
+  return last !== null && d.events.some(e => e.type === "walk_started" && e.seq > last);
+}
+
+/* The windows of a status that seen = {uptime, t} has not had yet; a lower uptime means a restart. */
+function newWindows(seen, d) {
+  if (d.uptime_s < seen.uptime) seen.t = -1;
+  seen.uptime = d.uptime_s;
+  const fresh = d.windows.filter(win => win.t > seen.t);
+  if (fresh.length) seen.t = fresh[fresh.length - 1].t;
+  return fresh;
+}
+</script>
 <script>
 const STATES = {
-  waiting: ["等待資料", "--waiting"], idle: ["沒有人走動", "--idle"],
-  walking: ["有人走動", "--walking"], no_sensing: ["感測中斷", "--lost"],
+  waiting: ["等待資料", "--band-waiting"], idle: ["沒有人走動", "--band-idle"],
+  walking: ["有人走動", "--band-walking"], no_sensing: ["感測中斷", "--band-lost"],
 };
 const EVENTS = {
   walk_started: "開始走動", walk_stopped: "停止走動",
@@ -351,6 +562,7 @@ const EVENTS = {
 };
 const MODES = {
   both: "目前兩者都達門檻才算走動。", either: "目前任一達門檻就算走動。", rssi: "目前只看 RSSI，CSI 僅供參考。",
+  csi: "目前只看 CSI，RSSI 僅供參考。",
 };
 const SLOTS = 60;
 const $ = id => document.getElementById(id);
@@ -364,13 +576,10 @@ function clock(e) {
   return `開機 ${Math.round(e.uptime_s)} 秒`;
 }
 
-function duration(s) {
-  return s >= 60 ? `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒` : `${Math.round(s)} 秒`;
-}
-
 function renderState(d) {
-  const [text, color] = STATES[d.state] || ["未知狀態", "--waiting"];
+  const [text, color] = STATES[d.state] || ["未知狀態", "--band-waiting"];
   $("state").textContent = text;
+  $("nav-text").textContent = text;
   document.documentElement.style.setProperty("--state", `var(${color})`);
   const last = d.events[0];
   let since = last ? `${EVENTS[last.type]}於 ${clock(last)}` : "開機後尚無事件";
@@ -379,7 +588,7 @@ function renderState(d) {
   document.title = `${text}｜走動感測`;
 }
 
-const csiUnits = v => v * 1000;  // CSI scores are shown in units of 0.001
+const csiUnits = v => v * 100;  // CSI scores are shown in percent
 
 const PAD = 6;
 const TOP = 5;  // charts reach at most this many thresholds; higher scores stop at the edge
@@ -411,31 +620,49 @@ function drawScores(svg, windows, value, threshold) {
   const w = svg.clientWidth, h = svg.clientHeight;
   const y = h - PAD - (threshold / top) * (h - 2 * PAD);
   const line = `x1="${PAD}" x2="${w - PAD}" y1="${y}" y2="${y}"`;
-  // The white line underneath keeps the dashes visible across dark bars.
-  svg.insertAdjacentHTML("beforeend", `<line ${line} stroke="#fff" stroke-width="3.5"/>`
+  // The line in the background colour underneath keeps the dashes visible across dark bars.
+  svg.insertAdjacentHTML("beforeend", `<line ${line} style="stroke:var(--surface)" stroke-width="3.5"/>`
     + `<line ${line} style="stroke:var(--ink)" stroke-width="1.5" stroke-dasharray="6 5"/>`);
 }
 
 function drawVerdicts(svg, windows) {
   // Height as well as colour tells the two verdicts apart.
-  drawColumns(svg, windows, win => win.walking
+  drawColumns(svg, windows, win => win.hit
     ? { size: 1, color: "--walking" } : { size: 0.5, color: "--idle" });
 }
 
+function renderMeter(row, value, threshold, unit, used) {
+  const [bar, text] = [row.querySelector("i"), row.querySelector("span")];
+  row.classList.toggle("unused", !used);
+  if (value === null) {
+    bar.style.width = "0";
+    text.textContent = "資料不足";
+    return;
+  }
+  const over = value >= threshold;
+  bar.style.width = `${Math.min(value / threshold / 2, 1) * 100}%`;
+  bar.style.background = `var(${over ? "--over" : "--under"})`;
+  text.textContent = `${value.toFixed(2)} / ${+threshold.toFixed(3)}${unit}，${used ? over ? "達門檻" : "未達門檻" : "不參與判定"}`;
+}
+
+function renderMeters(d) {
+  const { mode, threshold_db, csi_threshold } = d.settings, live = d.live;
+  renderMeter($("meter-rssi"), live && live.score, threshold_db, " dB", uses(mode, "rssi"));
+  renderMeter($("meter-csi"), live && csiUnits(live.csi), csiUnits(csi_threshold), "%", uses(mode, "csi"));
+}
+
 function renderReadout(d) {
-  const chosen = d.windows.find(x => x.t === picked);
-  const win = chosen || d.windows[d.windows.length - 1];
-  if (!win) { $("readout").textContent = "還沒有完整的視窗。"; return; }
+  const win = d.windows.find(x => x.t === picked), shown = win || d.live;
   const last = d.windows[d.windows.length - 1];
-  const when = win === last ? "最新視窗" : `${Math.round(last.t - win.t)} 秒前`;
-  if (win.score === null) {
-    $("readout").textContent = `${when}：資料不足（${win.bins}/20 格）`;
+  const when = !win ? "剛才 2 秒" : win === last ? "最新視窗" : `${Math.round(last.t - win.t)} 秒前`;
+  if (!shown || shown.score === null) {
+    $("readout").textContent = win ? `${when}：資料不足（${win.bins}/20 格）` : last ? "剛才 2 秒：資料不足" : "還沒有完整的視窗。";
     return;
   }
   const reached = over => over ? "達門檻" : "未達門檻";
-  $("readout").textContent = `${when}：RSSI ${win.score.toFixed(3)} dB ${reached(win.score >= d.settings.threshold_db)}，`
-    + `CSI ${csiUnits(win.csi).toFixed(2)} ${reached(win.csi >= d.settings.csi_threshold)}，`
-    + `判定${win.walking ? "走動" : "未走動"}`;
+  const verdict = shown.walking ? "走動" : shown.hit ? "走動（和前後重疊的 2 秒達門檻）" : "未走動";
+  $("readout").textContent = `${when}：RSSI ${shown.score.toFixed(3)} dB ${reached(shown.score >= d.settings.threshold_db)}，`
+    + `CSI ${csiUnits(shown.csi).toFixed(2)}% ${reached(shown.csi >= d.settings.csi_threshold)}，判定${verdict}`;
 }
 
 function renderChart(d) {
@@ -443,8 +670,9 @@ function renderChart(d) {
   drawScores($("rssi-chart"), d.windows, x => x.score, threshold_db);
   drawScores($("csi-chart"), d.windows, x => csiUnits(x.csi), csiUnits(csi_threshold));
   drawVerdicts($("verdict-chart"), d.windows);
-  $("rssi-threshold").textContent = `虛線：門檻 ${threshold_db} dB`;
-  $("csi-threshold").textContent = `虛線：門檻 ${+csiUnits(csi_threshold).toFixed(3)}${mode === "rssi" ? "（不參與判定）" : ""}`;
+  const unused = signal => uses(mode, signal) ? "" : "（不參與判定）";
+  $("rssi-threshold").textContent = `虛線：門檻 ${threshold_db} dB${unused("rssi")}`;
+  $("csi-threshold").textContent = `虛線：門檻 ${+csiUnits(csi_threshold).toFixed(3)}%${unused("csi")}`;
   $("mode-hint").textContent = MODES[mode] || "";
   renderReadout(d);
 }
@@ -485,7 +713,7 @@ function renderEvents(d) {
     b.textContent = EVENTS[e.type] || e.type;
     text.append(b);
     if (e.type === "walk_stopped") text.append(`，持續 ${duration(e.duration_s)}`);
-    if (e.type === "walk_started") text.append(`，RSSI ${e.score.toFixed(3)} dB、CSI ${csiUnits(e.csi).toFixed(2)}`);
+    if (e.type === "walk_started") text.append(`，RSSI ${e.score.toFixed(3)} dB、CSI ${csiUnits(e.csi).toFixed(2)}%`);
     li.append(t, text);
     list.append(li);
   }
@@ -500,6 +728,8 @@ function renderStats(d) {
   $("wifi").textContent = d.wifi.connected
     ? `${d.wifi.ssid}，頻道 ${d.wifi.channel}，${d.wifi.ap_rssi} dBm，${d.wifi.ip}` : "未連線";
   $("uptime").textContent = duration(d.uptime_s);
+  const kb = bytes => (bytes / 1024).toFixed(0);
+  $("heap").textContent = `剩 ${kb(d.heap.free)} KB，開機後最低 ${kb(d.heap.low)} KB`;
 }
 
 function fillForm(settings) {
@@ -515,8 +745,176 @@ function fillForm(settings) {
 
 function quietHint() {
   const n = Number(form.quiet.value) || 0;
-  $("quiet-hint").textContent = `連續 ${n} 個 2 秒視窗（${n * 2} 秒）未達門檻，才算停止走動。`;
+  $("quiet-hint").textContent = `${n * 2} 秒內都未達門檻，才算停止走動。想快一點變回綠色就調小。`;
 }
+
+/* ---- the last 24 hours ---- */
+
+const activity = { data: null, at: 0, read: 0, picked: null, loading: false, events: null };
+const hourMinute = ms => new Date(ms).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+async function loadActivity() {
+  if (activity.loading) return;
+  activity.loading = true;
+  activity.read = Date.now();
+  try {
+    const r = await fetch("/api/activity", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    activity.data = await r.json();
+    activity.at = Date.now();
+    renderActivity();
+  } catch {
+    if (!activity.data) $("activity-hint").textContent = "讀不到活動紀錄，稍後會自動再試。";
+  }
+  activity.loading = false;
+}
+
+function updateActivity(d) {
+  const newest = d.events.length ? d.events[0].seq : 0;
+  if (Date.now() - activity.read > 30e3 || (activity.events !== null && newest !== activity.events)) loadActivity();
+  activity.events = newest;
+  const walk = d.events.find(e => e.type === "walk_started" || e.type === "walk_stopped");
+  $("last-walk").textContent = d.state === "walking" ? "現在"
+    : walk ? `${duration(Math.max(d.uptime_s - walk.uptime_s, 0))}前`
+    : activity.data && activityTotals(activity.data).starts ? "較早之前" : "還沒有";  // its event was pushed out
+}
+
+function renderActivity() {
+  const d = activity.data, svg = $("activity-chart");
+  if (!d || !svg.clientWidth) return;
+  const w = svg.clientWidth, h = svg.clientHeight, group = w < 600 ? 3 : 1;
+  const columns = activityColumns(d, activity.at, group), totals = activityTotals(d);
+  const left = 48, right = 8, top = 12, base = h - 26, bw = (w - left - right) / columns.length;
+  // The scale is a round number of minutes, at most the whole column.
+  const most = Math.max(...columns.map(c => c.walking_s)) / 60;
+  const scale = [1, 2, 5, 10, 20, 30].find(m => m >= most) || 30;
+  let parts = "";
+  for (const [minutes, y] of [[scale, top], [0, base]]) {
+    parts += `<line x1="${left}" x2="${w - right}" y1="${y}" y2="${y}" style="stroke:var(--line)"/>`
+      + `<text x="${left - 6}" y="${y + 4}" text-anchor="end">${minutes} 分</text>`;
+  }
+  const start = columns[0].from, span = columns[columns.length - 1].to - start;
+  const hour = new Date(start);
+  hour.setMinutes(0, 0, 0);
+  for (hour.setHours(hour.getHours() + 1); hour < start + span; hour.setHours(hour.getHours() + 1)) {
+    const x = left + (hour - start) / span * (w - left - right);
+    if (hour.getHours() % 6 || x < left + 16 || x > w - right - 16) continue;
+    parts += `<line x1="${x}" x2="${x}" y1="${base}" y2="${base + 5}" style="stroke:var(--soft)"/>`
+      + `<text x="${x}" y="${base + 18}" text-anchor="middle">${hourMinute(hour)}</text>`;
+  }
+  columns.forEach((c, i) => {
+    const x = left + i * bw, height = c.walking_s / 60 / scale * (base - top);
+    if (i === activity.picked) parts += `<rect x="${x}" y="${top}" width="${bw}" height="${base - top}" style="fill:var(--paper)"/>`;
+    if (c.sensed_s) parts += `<rect x="${x}" y="${base}" width="${bw}" height="3" style="fill:var(--idle)"/>`;
+    if (c.walking_s) {
+      const tall = Math.max(height, 2);
+      parts += `<rect x="${x + bw * .1}" y="${base - tall}" width="${bw * .8}" height="${tall}" style="fill:var(--walking)"/>`;
+    }
+  });
+  svg.innerHTML = parts;
+  $("total-starts").textContent = `${totals.starts} 次`;
+  $("total-walking").textContent = duration(totals.walking_s);
+  $("activity-hint").textContent = `每根長條是 ${group * d.bin_s / 60} 分鐘內的走動時間，底下的綠線代表當時有在感測。`
+    + (d.uptime_s < 86400 ? `板子重開機後才 ${duration(d.uptime_s)}，更早的紀錄沒有保留。` : "");
+  const busiest = columns.reduce((a, b) => b.walking_s > a.walking_s ? b : a);
+  const c = columns[activity.picked] || (busiest.walking_s ? busiest : null);
+  $("activity-readout").textContent = !c ? "這段期間沒有走動。"
+    : `${activity.picked === null ? "走動最多的時段：" : ""}${hourMinute(c.from)}–${hourMinute(c.to)}，`
+      + (c.sensed_s ? `走動 ${duration(c.walking_s)}，開始 ${c.starts} 次` : "沒有感測資料");
+}
+
+$("activity-chart").addEventListener("pointermove", ev => {
+  const box = ev.currentTarget.getBoundingClientRect(), count = DAY_BINS / (box.width - 2 < 600 ? 3 : 1);
+  const i = Math.floor((ev.clientX - box.left - 1 - 48) / ((box.width - 2 - 48 - 8) / count));
+  activity.picked = i >= 0 && i < count ? i : null;
+  renderActivity();
+});
+$("activity-chart").addEventListener("pointerleave", () => { activity.picked = null; renderActivity(); });
+addEventListener("resize", () => { activity.picked = null; renderActivity(); if (latest) renderChart(latest); });
+
+$("theme").value = theme.choice;
+$("theme").addEventListener("change", () => theme.choose($("theme").value));
+
+/* ---- sound when walking starts ---- */
+
+const sound = { on: false, context: null, seen: { uptime: 0, seq: null } };
+try { sound.on = localStorage.getItem("walk-sound") === "1"; } catch { /* storage is blocked: off */ }
+
+function wakeSound() {  // browsers allow sound only after a tap or key press on the page
+  if (!sound.on) return;
+  sound.context = sound.context || new (window.AudioContext || window.webkitAudioContext)();
+  sound.context.resume().then(renderSound);
+}
+
+function chime() {
+  if (!sound.on || !sound.context || sound.context.state !== "running") return;
+  [660, 880].forEach((frequency, i) => {
+    const at = sound.context.currentTime + i * 0.18;
+    const tone = sound.context.createOscillator(), volume = sound.context.createGain();
+    tone.frequency.value = frequency;
+    volume.gain.setValueAtTime(0.0001, at);
+    volume.gain.exponentialRampToValueAtTime(0.25, at + 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+    tone.connect(volume).connect(sound.context.destination);
+    tone.start(at);
+    tone.stop(at + 0.32);
+  });
+}
+
+function renderSound() {
+  const ready = sound.context && sound.context.state === "running";
+  $("sound").textContent = !sound.on ? "提示音：關" : ready ? "提示音：開" : "提示音：點一下頁面";
+  $("sound").setAttribute("aria-pressed", sound.on);
+}
+
+function updateSound(d) {
+  if (walkBegan(sound.seen, d)) chime();
+}
+
+$("sound").addEventListener("click", () => {
+  sound.on = !sound.on;
+  try { localStorage.setItem("walk-sound", sound.on ? "1" : "0"); } catch { /* not remembered */ }
+  if (sound.on) {
+    wakeSound();
+    chime();  // lets the user hear it and set the volume
+  }
+  renderSound();
+});
+for (const type of ["pointerdown", "keydown"]) addEventListener(type, wakeSound);
+renderSound();
+
+/* ---- downloads ---- */
+
+const LOG_LIMIT = 21600;  // 12 hours of windows
+const log = { seen: { uptime: 0, t: -1 }, rows: [] };
+const stamp = ms => {
+  const t = new Date(ms), two = n => String(n).padStart(2, "0");
+  return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+};
+
+function download(name, rows) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csvText(rows)], { type: "text/csv" }));
+  link.download = `${name}-${stamp(Date.now()).replace(" ", "-").replaceAll(":", "")}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10e3);
+}
+
+function updateLog(d) {
+  const s = d.settings;
+  for (const win of newWindows(log.seen, d)) {
+    const missing = win.score === null;
+    log.rows.push([stamp(Date.now() - (d.sensing.device_s - win.t) * 1000), missing ? null : win.score,
+      s.threshold_db, missing ? null : csiUnits(win.csi).toFixed(3), +csiUnits(s.csi_threshold).toFixed(3),
+      MODE_NAMES[s.mode], missing ? "資料不足" : win.hit ? "走動" : "未走動"]);
+  }
+  if (log.rows.length > LOG_LIMIT) log.rows.splice(0, log.rows.length - LOG_LIMIT);
+  $("log-count").textContent = `已累積 ${log.rows.length} 個視窗（${duration(log.rows.length * 2)}）。頁面開著才會記錄，重新整理會清空。`;
+  $("save-log").disabled = !log.rows.length;
+}
+
+$("save-log").addEventListener("click", () => download("walk-log", [
+  ["開始時間", "RSSI 變化 (dB)", "RSSI 門檻 (dB)", "CSI 振幅變化 (%)", "CSI 門檻 (%)", "判定方式", "判定"], ...log.rows]));
 
 /* Without internet access the board cannot learn the time by itself, so hand it this device's. */
 let clockOffered = false;
@@ -535,7 +933,11 @@ function render(d) {
   else if (!clockOffered) offerTime();
   $("offline").style.display = "none";
   renderState(d);
+  updateSound(d);
+  renderMeters(d);
   renderChart(d);
+  updateActivity(d);
+  updateLog(d);
   renderEvents(d);
   renderStats(d);
   updateCalibration(d);
@@ -543,7 +945,9 @@ function render(d) {
   if (!formLoaded) { fillForm(d.settings); formLoaded = true; }
 }
 
+let pollTimer = null;
 async function poll() {
+  pollTimer = null;
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
@@ -551,8 +955,14 @@ async function poll() {
   } catch {
     $("offline").style.display = "block";
   }
-  setTimeout(poll, 1000);
+  // A page in the background asks less often. The board keeps two minutes, so nothing is lost.
+  pollTimer = setTimeout(poll, document.hidden && !sound.on ? 5000 : 400);
 }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || pollTimer === null) return;  // null: a request is on its way
+  clearTimeout(pollTimer);
+  poll();
+});
 
 async function post(path, fields) {
   const r = await fetch(path, { method: "POST", body: new URLSearchParams(fields) });
@@ -710,9 +1120,10 @@ function renderViewer() {
   row(rows, "拍攝方式", REASONS[p.reason] || p.reason);
   if (p.score === null) row(rows, "當時分數", "資料不足");
   else {
-    row(rows, "RSSI 變化", `${p.score.toFixed(3)} dB，${reached(p.score >= p.threshold_db)}（${p.threshold_db}）`);
-    row(rows, "CSI 變化", `${csiUnits(p.csi).toFixed(2)}，${p.mode === "rssi" ? "不參與判定"
-      : `${reached(p.csi >= p.csi_threshold)}（${+csiUnits(p.csi_threshold).toFixed(3)}）`}`);
+    row(rows, "RSSI 變化", `${p.score.toFixed(3)} dB，${!uses(p.mode, "rssi") ? "不參與判定"
+      : `${reached(p.score >= p.threshold_db)}（${p.threshold_db}）`}`);
+    row(rows, "CSI 變化", `${csiUnits(p.csi).toFixed(2)}%，${!uses(p.mode, "csi") ? "不參與判定"
+      : `${reached(p.csi >= p.csi_threshold)}（${+csiUnits(p.csi_threshold).toFixed(3)}%）`}`);
     row(rows, "那 2 秒判定", p.walking ? "走動"
       : p.state === "walking" ? "未走動，但還沒連續到算停止" : "未走動");
   }
@@ -818,7 +1229,7 @@ $("viewer").addEventListener("keydown", ev => {
 
 const STEPS = ["idle", "walk"];
 const STEP_NAMES = { idle: "沒人走動", walk: "有人走動" };
-const MODE_NAMES = { both: "RSSI 和 CSI 都達門檻", either: "RSSI 或 CSI 達門檻", rssi: "只看 RSSI" };
+const MODE_NAMES = { both: "RSSI 和 CSI 都達門檻", either: "RSSI 或 CSI 達門檻", rssi: "只看 RSSI", csi: "只看 CSI" };
 const STEP_FAILURES = {
   restarted: () => "板子重開機了，請重錄這一步。",
   sparse: n => `資料不足，只有 ${n}/${CAL.windows} 個完整視窗，請重錄。`,
@@ -828,8 +1239,10 @@ const stepRow = name => document.querySelector(`.cal-step[data-step="${name}"]`)
 const cal = { verify: false, recorded: {}, notes: {}, running: null, result: null, before: null, message: "" };
 
 function thresholdText(rule) {
-  return rule.mode === "rssi" ? `RSSI ${rule.threshold_db} dB`
-    : `RSSI ${rule.threshold_db} dB、CSI ${+csiUnits(rule.csi_threshold).toFixed(3)}`;
+  const parts = [];
+  if (uses(rule.mode, "rssi")) parts.push(`RSSI ${rule.threshold_db} dB`);
+  if (uses(rule.mode, "csi")) parts.push(`CSI ${+csiUnits(rule.csi_threshold).toFixed(3)}%`);
+  return parts.join("、");
 }
 
 function countText(c) {
@@ -865,7 +1278,7 @@ function updateCalibration(d) {
     if (run.phase === "done") {
       cal.recorded[run.name] = windows;
       cal.notes[run.name] = `完成，中位數 RSSI ${median(windows.map(w => w.score)).toFixed(3)} dB、`
-        + `CSI ${csiUnits(median(windows.map(w => w.csi))).toFixed(2)}`;
+        + `CSI ${csiUnits(median(windows.map(w => w.csi))).toFixed(2)}%`;
     } else if (STEP_FAILURES[run.phase]) {
       cal.notes[run.name] = STEP_FAILURES[run.phase](windows.length);
     }
@@ -894,12 +1307,13 @@ function drawStrip(svg, value, cut) {
   svg.innerHTML = parts;
 }
 
-function resultRow(label, rule, counts, best) {
+function resultRow(label, rule, counts, best, expected) {
   const tr = document.createElement("tr");
   if (best) tr.className = "best";
   for (const [text, detail] of [
-    [label, thresholdText(rule)], [`${counts.missed}/${counts.walk}`, ""],
-    [`${counts.alarms}/${counts.idle}`, ""],
+    [label, thresholdText(rule)],
+    [`${counts.missed}/${counts.walk}`, expected ? `預估 ${expected.missed}/${expected.walk}` : ""],
+    [`${counts.alarms}/${counts.idle}`, expected ? `預估 ${expected.alarms}/${expected.idle}` : ""],
   ]) {
     const td = document.createElement("td"), small = document.createElement("small");
     small.textContent = detail;
@@ -917,11 +1331,23 @@ function verdictText(current) {
       : `驗證結果：${countText(current)}。錯誤偏多，建議重新校準。`;
   }
   const { best, separable } = cal.result;
-  if (!separable) return "走動和沒走動的分數混在一起，這個位置分不出來。請移動板子或路由器後重新校準。";
+  if (!separable) return "走動和沒走動的分數太接近，換一批資料預估會錯太多，所以不給建議。"
+    + "請移動板子或路由器後重新校準；如果只差一點，也可以直接重錄一次。";
   const next = current.error <= best.counts.error
     ? "目前的設定在這批資料上一樣好，可以先不改，直接驗證目前設定。"
-    : "門檻是用同一批資料選的，實際會差一點，套用後請再驗證一次。";
+    : "表格裡的「預估」是換一批資料時可能的錯誤，套用後請再驗證一次。";
   return `建議用「${MODE_NAMES[best.rule.mode]}」：${countText(best.counts)}。${next}`;
+}
+
+function csiNote() {
+  const { idle, walk } = cal.recorded;
+  if (!cal.compared || cal.compared.idle !== idle || cal.compared.walk !== walk) {
+    cal.compared = { idle, walk, result: compareCsi(cal.recorded) };
+  }
+  const { csi, steady, better } = cal.compared.result;
+  const verdict = better === "steady" ? "忽略跳動的算法在這次比較好，請下載校準資料，作為更換算法的依據。"
+    : better === "csi" ? "目前的算法在這次比較好，不需要更換。" : "這次分不出高下，維持目前的算法。";
+  return `CSI 算法比較（1 是完全分開，0.5 等於亂猜）：目前 ${csi.toFixed(2)}，忽略半秒內跳動 ${steady.toFixed(2)}。${verdict}`;
 }
 
 function renderCalibration(d) {
@@ -952,22 +1378,26 @@ function renderCalibration(d) {
   const which = offer ? "建議門檻" : "目前門檻";
   $("cal-plots").hidden = !run && !Object.keys(cal.recorded).length;
   if (!$("cal-plots").hidden) {
-    const csiCut = rule.mode === "rssi" ? csi_threshold : rule.csi_threshold;
-    drawStrip($("cal-rssi"), w => w.score, rule.threshold_db);
+    // A signal that the mode leaves out keeps the board's threshold.
+    const byRssi = uses(rule.mode, "rssi"), byCsi = uses(rule.mode, "csi");
+    const rssiCut = byRssi ? rule.threshold_db : threshold_db, csiCut = byCsi ? rule.csi_threshold : csi_threshold;
+    const label = (used, cut) => used ? `虛線：${which} ${cut}` : `虛線：目前門檻 ${cut}（不參與判定）`;
+    drawStrip($("cal-rssi"), w => w.score, rssiCut);
     drawStrip($("cal-csi"), w => csiUnits(w.csi), csiUnits(csiCut));
-    $("cal-rssi-cut").textContent = `虛線：${which} ${rule.threshold_db} dB`;
-    $("cal-csi-cut").textContent = rule.mode === "rssi" ? `虛線：目前門檻 ${+csiUnits(csiCut).toFixed(3)}（不參與判定）`
-      : `虛線：${which} ${+csiUnits(csiCut).toFixed(3)}`;
+    $("cal-rssi-cut").textContent = label(byRssi, `${rssiCut} dB`);
+    $("cal-csi-cut").textContent = label(byCsi, `${+csiUnits(csiCut).toFixed(3)}%`);
   }
 
   $("cal-table").hidden = !done;
+  $("cal-csi-note").hidden = !done;
+  if (done) setText("cal-csi-note", csiNote());
   if (done) {
     const current = tally(currentRule, cal.recorded);
     const rows = [resultRow(`目前設定：${MODE_NAMES[mode]}`, currentRule, current, false)];
     if (cal.result) {
       for (const o of cal.result.options) {
         const best = cal.result.separable && o === cal.result.best;
-        rows.push(resultRow(MODE_NAMES[o.rule.mode] + (best ? "（建議）" : ""), o.rule, o.counts, best));
+        rows.push(resultRow(MODE_NAMES[o.rule.mode] + (best ? "（建議）" : ""), o.rule, o.counts, best, o.expected));
       }
     }
     $("cal-table").tBodies[0].replaceChildren(...rows);
@@ -978,6 +1408,7 @@ function renderCalibration(d) {
   $("cal-apply").hidden = !offer;
   $("cal-undo").hidden = !cal.before;
   $("cal-verify").hidden = cal.verify;
+  $("cal-save").hidden = !done;
   $("cal-restart").hidden = !cal.verify && !Object.keys(cal.recorded).length;
   for (const id of ["cal-apply", "cal-undo", "cal-verify", "cal-restart"]) $(id).disabled = !!run;
 }
@@ -988,8 +1419,7 @@ function setText(id, text) {  // leave unchanged text alone so screen readers do
 
 async function applyRule(rule, message) {
   const { mode, threshold_db, csi_threshold } = latest.settings;
-  const fields = { mode: rule.mode, threshold: rule.threshold_db };
-  if (rule.mode !== "rssi") fields.csi_threshold = rule.csi_threshold;  // unused by rssi, so left as it is
+  const fields = { mode: rule.mode, threshold: rule.threshold_db, csi_threshold: rule.csi_threshold };
   try {
     const d = await postSettings(fields);
     cal.message = message;
@@ -1009,8 +1439,9 @@ for (const name of STEPS) stepRow(name).querySelector("button").addEventListener
 $("cal-verify").addEventListener("click", () => resetCalibration(true));
 $("cal-restart").addEventListener("click", () => resetCalibration(false));
 $("cal-apply").addEventListener("click", async () => {
-  const rule = cal.result.best.rule;
-  const old = latest.settings;
+  const old = latest.settings, rule = { ...cal.result.best.rule };
+  if (!uses(rule.mode, "rssi")) rule.threshold_db = old.threshold_db;  // not used, so left as it is
+  if (!uses(rule.mode, "csi")) rule.csi_threshold = old.csi_threshold;
   cal.before = await applyRule(rule, `已套用「${MODE_NAMES[rule.mode]}」，${thresholdText(rule)}。`
     + `原本是「${MODE_NAMES[old.mode]}」，${thresholdText(old)}。請再驗證一次。`);
   renderCalibration(latest);
@@ -1021,6 +1452,10 @@ $("cal-undo").addEventListener("click", async () => {
   renderCalibration(latest);
 });
 
+$("cal-save").addEventListener("click", () => download(cal.verify ? "walk-check" : "walk-calibration", [
+  ["步驟", "RSSI 變化 (dB)", "CSI 振幅變化 (%)", "CSI 忽略跳動 (%)"],
+  ...STEPS.flatMap(name => cal.recorded[name].map(w => [STEP_NAMES[name], w.score, csiUnits(w.csi).toFixed(3), csiUnits(w.steady).toFixed(3)]))]));
+
 form.quiet.addEventListener("input", quietHint);
 form.addEventListener("submit", async ev => {
   ev.preventDefault();
@@ -1029,7 +1464,7 @@ form.addEventListener("submit", async ev => {
   $("saved").textContent = "儲存中";
   const fields = {
     mode: form.mode.value, threshold: form.threshold.value,
-    csi_threshold: form.csi_threshold.value / 1000, quiet: form.quiet.value,
+    csi_threshold: form.csi_threshold.value / 100, quiet: form.quiet.value,
     trigger: form.trigger.checked ? 1 : 0, usb_csi: form.usb_csi.checked ? 1 : 0,
     auto_photo: form.auto_photo.checked ? 1 : 0,
   };
@@ -1039,7 +1474,7 @@ form.addEventListener("submit", async ev => {
     render(d);
     $("saved").textContent = "已儲存，重開機後也會保留。先前視窗的最後判定不會重算。";
   } catch (e) {
-    $("saved").textContent = `沒有儲存：${e.message || "連不到板子"}。RSSI 門檻需在 0.05–5 dB，CSI 門檻需在 0.1–100，停止判定需在 1–30。`;
+    $("saved").textContent = `沒有儲存：${e.message || "連不到板子"}。RSSI 門檻需在 0.05–5 dB，CSI 門檻需在 0.01–50%，停止判定需在 1–30。`;
   } finally {
     button.disabled = false;
   }

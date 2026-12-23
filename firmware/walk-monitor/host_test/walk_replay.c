@@ -3,7 +3,7 @@
  * Usage: walk_replay THRESHOLD_DB CSI_THRESHOLD MODE < packets
  * Input, one packet per line: id timestamp rssi channel secondary_channel sig_mode bandwidth len,
  * then the first min(len, WALK_CSI_VALUES) CSI values
- * Output, one window per line: start_us filled_bins complete score_db csi_score walking
+ * Output, one window per line: start_us filled_bins complete score_db csi_score walking csi_steady
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,8 +13,12 @@
 static void print_window(void *ctx, const walk_window_t *window)
 {
     (void)ctx;
-    printf("%lld %d %d %.17g %.17g %d\n", (long long)window->start_us, window->filled_bins,
-           window->complete, window->score_db, window->csi_score, window->walking);
+    if (!walk_window_aligned(window)) {
+        return;  /* the Python detector has no overlapping windows */
+    }
+    printf("%lld %d %d %.17g %.17g %d %.9g\n", (long long)window->start_us, window->filled_bins,
+           window->complete, window->score_db, window->csi_score, window->walking,
+           window->csi_steady);
 }
 
 int main(int argc, char **argv)

@@ -26,3 +26,6 @@ bool monitor_offer_time(time_t now);
 void monitor_photo_info(photo_info_t *info);
 /* Writes the current status as JSON; returns its length, or 0 if it did not fit. */
 size_t monitor_status_json(char *buffer, size_t size);
+/* The last 24 hours in 10 minute bins, oldest first, numbered from start-up:
+ * seconds of walking, seconds of working sensing, and how often walking began. */
+size_t monitor_activity_json(char *buffer, size_t size);

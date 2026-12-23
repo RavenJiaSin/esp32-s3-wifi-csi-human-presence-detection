@@ -12,6 +12,7 @@
 static const char *TAG = "web";
 
 #define STATUS_BUFFER 12288
+#define ACTIVITY_BUFFER 3072
 #define FORM_BUFFER 256
 #define PHOTO_JSON 512  /* one photo; its largest values take under 400 bytes */
 #define PHOTO_PAGE 12
@@ -95,7 +96,7 @@ static bool receive_form(httpd_req_t *req, char form[FORM_BUFFER])
     return true;
 }
 
-/* Body: application/x-www-form-urlencoded with any of mode (both, either, rssi), threshold,
+/* Body: application/x-www-form-urlencoded with any of mode (both, either, rssi, csi), threshold,
  * csi_threshold, quiet, trigger, usb_csi, auto_photo. */
 static esp_err_t post_settings(httpd_req_t *req)
 {
@@ -185,6 +186,17 @@ static esp_err_t get_photos(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t get_activity(httpd_req_t *req)
+{
+    char *buffer = malloc(ACTIVITY_BUFFER);
+    if (!buffer) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+    }
+    esp_err_t err = send_json(req, buffer, monitor_activity_json(buffer, ACTIVITY_BUFFER));
+    free(buffer);
+    return err;
+}
+
 /* Query: seq=<seq>. */
 static esp_err_t get_photo(httpd_req_t *req)
 {
@@ -265,6 +277,7 @@ void web_start(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = get_index},
         {.uri = "/api/status", .method = HTTP_GET, .handler = get_status},
+        {.uri = "/api/activity", .method = HTTP_GET, .handler = get_activity},
         {.uri = "/api/settings", .method = HTTP_POST, .handler = post_settings},
         {.uri = "/api/photos", .method = HTTP_GET, .handler = get_photos},
         {.uri = "/api/photos/take", .method = HTTP_POST, .handler = post_photo},

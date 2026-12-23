@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
-from analysis.replay_csi import parse_record
+from analysis.compare_csi_scores import scored_windows
+from analysis.replay_csi import parse_record, replay
 from analysis.walk_detection import (DEFAULT_CSI_THRESHOLD, DEFAULT_MODE, DEFAULT_THRESHOLD_DB, MODES,
                                      LiveDetector)
 from tests.test_walk_detection import csi_line
@@ -84,7 +85,7 @@ def synthetic_stream(seed=7, packets=4000):
         if walking or rng.random() < 0.05:
             rssi = max(-80, min(-20, rssi + rng.choice((-2, -1, 0, 1, 2) if walking else (-1, 1))))
         sig_mode, bandwidth = (0, 0) if rng.random() < 0.2 else (1, 1)
-        noise = 2 if (n // 400) % 2 else 1  # changes out of step with the RSSI
+        noise = 6 if (n // 400) % 2 else 1  # changes out of step with the RSSI
         csi = [v + rng.randint(-noise, noise) for v in channel]
         if rng.random() < 0.003:
             csi = [0] * 128
@@ -125,7 +126,7 @@ class WalkCoreHostTest(unittest.TestCase):
                                 capture_output=True, text=True, check=True, env=compiler_env())
         actual = [line.split() for line in result.stdout.splitlines()]
         self.assertEqual(len(actual), len(expected))
-        for (start_us, filled, complete, score, csi, walking), window in zip(actual, expected):
+        for (start_us, filled, complete, score, csi, walking, _), window in zip(actual, expected):
             self.assertEqual(int(start_us) / 1e6, window.start_s)
             self.assertEqual(int(filled), window.filled_bins)
             if window.score_db is None:
@@ -134,7 +135,7 @@ class WalkCoreHostTest(unittest.TestCase):
             else:
                 self.assertEqual(complete, "1")
                 self.assertEqual(float(score), window.score_db)
-                self.assertEqual(float(csi), window.csi_score)
+                self.assertAlmostEqual(float(csi), window.csi_score, places=6)  # single precision on the board
                 self.assertEqual(walking == "1", window.walking)
         return expected
 
@@ -150,8 +151,19 @@ class WalkCoreHostTest(unittest.TestCase):
         self.assertTrue(any(w.rssi_over and not w.csi_over for w in windows))
         self.assertTrue(any(w.csi_over and not w.rssi_over for w in windows))
 
+    def test_steady_csi_score_matches_the_comparison_tool(self):
+        raw = synthetic_stream(seed=5)
+        expected = [w["csi_steady"] for w in scored_windows(replay(raw)[0])]
+        result = subprocess.run([str(self.replay), "0.4", "0.025", "both"], input=parsed_packets(raw),
+                                capture_output=True, text=True, check=True, env=compiler_env())
+        actual = [float(fields[6]) for fields in map(str.split, result.stdout.splitlines()) if fields[2] == "1"]
+        self.assertGreater(len(actual), 5)
+        self.assertIn(len(expected) - len(actual), (0, 1))  # the board does not score an unfinished window
+        for board, tool in zip(actual, expected):
+            self.assertAlmostEqual(board, tool, places=5)
+
     def test_thresholds_are_respected(self):
-        self.assert_matches_python(synthetic_stream(seed=3), threshold=0.25, csi_threshold=0.005)
+        self.assert_matches_python(synthetic_stream(seed=3), threshold=0.25, csi_threshold=0.04)
 
     def test_local_recordings_match_python_detector(self):
         logs = sorted((ROOT / "captures").rglob("csi-serial-*.log"))

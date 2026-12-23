@@ -1,4 +1,4 @@
-"""Run the web page's calibration tests with Node. Skipped without Node 18 or later."""
+"""Run the web page's tests with Node. Skipped without Node 18 or later."""
 
 from pathlib import Path
 import re
@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import unittest
 
-TEST = Path(__file__).resolve().parents[1] / "firmware" / "walk-monitor" / "host_test" / "test_calibration.mjs"
+TESTS = Path(__file__).resolve().parents[1] / "firmware" / "walk-monitor" / "host_test"
 
 
 def node():
@@ -21,10 +21,16 @@ NODE = node()
 
 
 @unittest.skipUnless(NODE, "needs Node 18 or later")
-class CalibrationPageTest(unittest.TestCase):
-    def test_calibration_core(self):
-        result = subprocess.run([NODE, "--test", str(TEST)], capture_output=True, text=True, encoding="utf-8")
+class MonitorPageTest(unittest.TestCase):
+    def run_node(self, name):
+        result = subprocess.run([NODE, "--test", str(TESTS / name)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_calibration_core(self):
+        self.run_node("test_calibration.mjs")
+
+    def test_page_core(self):
+        self.run_node("test_page_core.mjs")
 
 
 if __name__ == "__main__":

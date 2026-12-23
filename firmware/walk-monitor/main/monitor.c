@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif_sntp.h"
@@ -61,8 +62,12 @@ static volatile uint32_t s_dropped;
 static walk_settings_t s_settings;
 static walk_detector_t s_detector;
 static walk_events_t s_events;
-static walk_window_t s_windows[HISTORY_WINDOWS];
+static walk_window_t s_windows[HISTORY_WINDOWS];  /* only the aligned ones, which do not overlap */
+static bool s_hits[HISTORY_WINDOWS];  /* whether any window that ended during this one was walking */
 static int s_window_count;
+static bool s_hit;
+static bool s_has_live;
+static walk_window_t s_live;  /* the last one that ended, overlapping or not */
 static event_record_t s_event_log[HISTORY_EVENTS];
 static int s_event_count;
 static uint32_t s_event_seq;
@@ -71,6 +76,7 @@ static int64_t s_last_device_us;
 static int s_last_rssi;
 static int s_packets_per_s;
 static photo_plan_t s_photo_plan;
+static walk_activity_t s_activity;
 
 /* ---- CSI from the Wi-Fi task ---- */
 
@@ -147,7 +153,6 @@ static void on_ntp(struct timeval *now)
 
 /* ---- detection task ---- */
 
-
 static void on_event(void *ctx, const walk_event_t *event)
 {
     (void)ctx;
@@ -163,6 +168,9 @@ static void on_event(void *ctx, const walk_event_t *event)
     };
     s_event_log[s_event_count % HISTORY_EVENTS] = record;
     s_event_count++;
+    if (event->type == WALK_EVENT_STARTED) {
+        walk_activity_start(&s_activity, record.uptime_ms / 1000);
+    }
     ESP_LOGI(TAG, "event %" PRIu32 " %s at %.1f s", record.seq, walk_event_name(event->type),
              event->time_us / 1e6);
 }
@@ -170,9 +178,30 @@ static void on_event(void *ctx, const walk_event_t *event)
 static void on_window(void *ctx, const walk_window_t *window)
 {
     (void)ctx;
-    s_windows[s_window_count % HISTORY_WINDOWS] = *window;
-    s_window_count++;
+    s_live = *window;
+    s_has_live = true;
+    s_hit |= window->walking;
+    if (walk_window_aligned(window)) {
+        s_windows[s_window_count % HISTORY_WINDOWS] = *window;
+        s_hits[s_window_count % HISTORY_WINDOWS] = s_hit;
+        s_window_count++;
+        s_hit = false;
+    }
     walk_events_window(&s_events, window, on_event, NULL);
+    walk_activity_add(&s_activity, esp_timer_get_time() / 1000000, s_events.state);
+}
+
+/* Shows over USB how close the board comes to running out of memory. */
+static void log_heap(int64_t now)
+{
+    static int64_t s_next = 30000000;
+    if (now >= s_next) {
+        s_next = now + 60000000;
+        ESP_LOGI(TAG, "heap free %u, low %u, task stack %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    }
 }
 
 static void detection_task(void *arg)
@@ -180,6 +209,7 @@ static void detection_task(void *arg)
     (void)arg;
     int packets = 0;
     int64_t rate_start = esp_timer_get_time();
+    bool log_now = false;
     for (;;) {
         queued_packet_t item;
         /* 50 ms keeps the LED blinks on time when no packets arrive. */
@@ -202,12 +232,17 @@ static void detection_task(void *arg)
             s_packets_per_s = packets;
             packets = 0;
             rate_start = now;
+            log_now = true;
         }
         outputs_show(s_events.state, wifi_connected(), s_settings.trigger_enabled);
         if (photo_plan_due(&s_photo_plan, s_events.state == WALK_STATE_WALKING && s_settings.auto_photo, now)) {
             photos_request_walk();
         }
         xSemaphoreGive(s_lock);
+        if (log_now) {
+            log_now = false;
+            log_heap(now);
+        }
     }
 }
 
@@ -218,7 +253,9 @@ void monitor_start(const walk_settings_t *settings)
     s_settings = *settings;
     s_usb_csi = settings->usb_csi;
     walk_detector_init(&s_detector, settings->rule);
-    walk_events_init(&s_events, settings->quiet_windows, WALK_DEFAULT_MISSING_WINDOWS);
+    walk_events_init(&s_events, settings->quiet_windows * WALK_HOPS,
+                     WALK_DEFAULT_MISSING_WINDOWS * WALK_HOPS);
+    walk_activity_init(&s_activity);
     xTaskCreate(detection_task, "walk_detect", 4096, NULL, 5, NULL);
 }
 
@@ -228,7 +265,7 @@ void monitor_apply_settings(const walk_settings_t *settings)
     s_settings = *settings;
     s_usb_csi = settings->usb_csi;
     s_detector.windows.rule = settings->rule;
-    s_events.quiet_windows = settings->quiet_windows;
+    s_events.quiet_windows = settings->quiet_windows * WALK_HOPS;
     outputs_show(s_events.state, wifi_connected(), s_settings.trigger_enabled);
     xSemaphoreGive(s_lock);
 }
@@ -251,12 +288,11 @@ void monitor_photo_info(photo_info_t *info)
     info->csi_threshold = (float)s_settings.rule.csi_threshold;
     info->rssi = (int8_t)s_last_rssi;
     info->packets_per_s = (uint16_t)s_packets_per_s;
-    const walk_window_t *last = s_window_count ? &s_windows[(s_window_count - 1) % HISTORY_WINDOWS] : NULL;
-    info->has_window = last && last->complete;
+    info->has_window = s_has_live && s_live.complete;
     if (info->has_window) {
-        info->score_db = (float)last->score_db;
-        info->csi_score = (float)last->csi_score;
-        info->walking = last->walking;
+        info->score_db = (float)s_live.score_db;
+        info->csi_score = (float)s_live.csi_score;
+        info->walking = s_live.walking;
     }
     xSemaphoreGive(s_lock);
 }
@@ -341,6 +377,8 @@ size_t monitor_status_json(char *buffer, size_t size)
     json_put(&json, ",\"ap_rssi\":%d,\"channel\":%d},", connected ? ap.rssi : 0, connected ? ap.primary : 0);
     json_put(&json, "\"hostname\":\"%s\",\"uptime_s\":%" PRId64 ",\"time\":%lld,",
         CONFIG_WALK_HOSTNAME, esp_timer_get_time() / 1000000, (long long)monitor_wall_time());
+    json_put(&json, "\"heap\":{\"free\":%u,\"low\":%u},", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     photos_summary_t photos;
     photos_summary(&photos);
     json_put(&json, "\"photos\":{\"camera\":%s,\"count\":%d,\"capacity\":%d,\"latest\":%" PRIu32 "},",
@@ -363,16 +401,23 @@ size_t monitor_status_json(char *buffer, size_t size)
         s_detector.locked ? "true" : "false",
         f->channel, f->secondary_channel, f->sig_mode, f->bandwidth, f->len);
 
+    json_put(&json, "\"live\":");
+    if (s_has_live && s_live.complete) {
+        json_put(&json, "{\"score\":%.4f,\"csi\":%.6f,\"walking\":%s},", s_live.score_db,
+            s_live.csi_score, s_live.walking ? "true" : "false");
+    } else {
+        json_put(&json, "null,");
+    }
     json_put(&json, "\"windows\":[");
     int first = s_window_count > HISTORY_WINDOWS ? s_window_count - HISTORY_WINDOWS : 0;
     for (int i = first; i < s_window_count; i++) {
         const walk_window_t *w = &s_windows[i % HISTORY_WINDOWS];
         json_put(&json, "%s{\"t\":%.1f,\"bins\":%d,", i > first ? "," : "", w->start_us / 1e6, w->filled_bins);
         if (w->complete) {
-            json_put(&json, "\"score\":%.4f,\"csi\":%.6f,\"walking\":%s}", w->score_db, w->csi_score,
-                w->walking ? "true" : "false");
+            json_put(&json, "\"score\":%.4f,\"csi\":%.6f,\"steady\":%.6f,\"walking\":%s,\"hit\":%s}", w->score_db,
+                w->csi_score, w->csi_steady, w->walking ? "true" : "false", s_hits[i % HISTORY_WINDOWS] ? "true" : "false");
         } else {
-            json_put(&json, "\"score\":null,\"csi\":null,\"walking\":null}");
+            json_put(&json, "\"score\":null,\"csi\":null,\"steady\":null,\"walking\":null}");
         }
     }
     json_put(&json, "],\"events\":[");
@@ -387,5 +432,43 @@ size_t monitor_status_json(char *buffer, size_t size)
     }
     json_put(&json, "]}");
     xSemaphoreGive(s_lock);
+    return json.overflow ? 0 : json.length;
+}
+
+/* One JSON array with a value for every bin from first to last. */
+static void put_bins(json_t *json, const char *name, int64_t first, int64_t last,
+                     int (*value)(const walk_activity_bin_t *bin))
+{
+    json_put(json, ",\"%s\":[", name);
+    for (int64_t bin = first; bin <= last; bin++) {
+        const walk_activity_bin_t *found = walk_activity_bin(&s_activity, bin);
+        json_put(json, bin > first ? ",%d" : "%d", found ? value(found) : 0);
+    }
+    json_put(json, "]");
+}
+
+static int hops_to_seconds(int hops)
+{
+    return (int)((int64_t)hops * WALK_WINDOW_US / WALK_HOPS / 1000000);
+}
+
+static int bin_walking_s(const walk_activity_bin_t *bin) { return hops_to_seconds(bin->walking_hops); }
+static int bin_sensed_s(const walk_activity_bin_t *bin) { return hops_to_seconds(bin->sensed_hops); }
+static int bin_starts(const walk_activity_bin_t *bin) { return bin->starts; }
+
+size_t monitor_activity_json(char *buffer, size_t size)
+{
+    json_t json = {.buffer = buffer, .size = size};
+    int64_t uptime_s = esp_timer_get_time() / 1000000;
+    int64_t last = uptime_s / WALK_ACTIVITY_BIN_S;
+    int64_t first = last < WALK_ACTIVITY_BINS ? 0 : last - WALK_ACTIVITY_BINS + 1;
+    json_put(&json, "{\"uptime_s\":%" PRId64 ",\"time\":%lld,\"bin_s\":%d,\"first\":%" PRId64,
+             uptime_s, (long long)monitor_wall_time(), WALK_ACTIVITY_BIN_S, first);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    put_bins(&json, "walking_s", first, last, bin_walking_s);
+    put_bins(&json, "sensed_s", first, last, bin_sensed_s);
+    put_bins(&json, "starts", first, last, bin_starts);
+    xSemaphoreGive(s_lock);
+    json_put(&json, "}");
     return json.overflow ? 0 : json.length;
 }

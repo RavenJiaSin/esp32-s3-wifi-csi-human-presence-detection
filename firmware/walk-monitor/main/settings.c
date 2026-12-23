@@ -7,6 +7,8 @@
 
 static const char *TAG = "settings";
 static const char *NAMESPACE = "walk";
+/* "csi_thr_e6" held the threshold of an earlier CSI score, which means nothing for this one. */
+static const char *CSI_THRESHOLD_KEY = "csi_amp_thr_e6";
 
 void settings_defaults(walk_settings_t *settings)
 {
@@ -28,7 +30,7 @@ bool settings_valid(const walk_settings_t *settings)
            isfinite(rule->csi_threshold) &&
            rule->csi_threshold >= SETTINGS_CSI_THRESHOLD_MIN &&
            rule->csi_threshold <= SETTINGS_CSI_THRESHOLD_MAX &&
-           rule->mode >= WALK_MODE_BOTH && rule->mode <= WALK_MODE_RSSI &&
+           rule->mode >= WALK_MODE_BOTH && rule->mode <= WALK_MODE_CSI &&
            settings->quiet_windows >= SETTINGS_QUIET_MIN &&
            settings->quiet_windows <= SETTINGS_QUIET_MAX;
 }
@@ -47,7 +49,7 @@ void settings_load(walk_settings_t *settings)
     if (nvs_get_u32(nvs, "threshold_udb", &threshold_udb) == ESP_OK) {
         saved.rule.threshold_db = threshold_udb / 1e6;
     }
-    if (nvs_get_u32(nvs, "csi_thr_e6", &csi_threshold_e6) == ESP_OK) {
+    if (nvs_get_u32(nvs, CSI_THRESHOLD_KEY, &csi_threshold_e6) == ESP_OK) {
         saved.rule.csi_threshold = csi_threshold_e6 / 1e6;
     }
     if (nvs_get_u8(nvs, "mode", &mode) == ESP_OK) {
@@ -83,7 +85,7 @@ esp_err_t settings_save(const walk_settings_t *settings)
     uint32_t threshold_udb = (uint32_t)llround(settings->rule.threshold_db * 1e6);
     err = nvs_set_u32(nvs, "threshold_udb", threshold_udb);
     if (err == ESP_OK) {
-        err = nvs_set_u32(nvs, "csi_thr_e6", (uint32_t)llround(settings->rule.csi_threshold * 1e6));
+        err = nvs_set_u32(nvs, CSI_THRESHOLD_KEY, (uint32_t)llround(settings->rule.csi_threshold * 1e6));
     }
     if (err == ESP_OK) {
         err = nvs_set_u8(nvs, "mode", (uint8_t)settings->rule.mode);

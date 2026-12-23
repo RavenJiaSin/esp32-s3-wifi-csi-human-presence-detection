@@ -1,17 +1,18 @@
 """Detect walking from ESP32-S3 Router CSI recordings with RSSI and CSI together.
 
 Each complete 2 s window of device time is split into twenty 100 ms bins and
-gets two scores, following the T07 features:
+gets two scores:
 
 RSSI  The last RSSI of each bin is kept; the score is the mean absolute
       difference between adjacent bins, in dB.
-CSI   Adjacent packets are compared by 1 - |normalized complex correlation|,
-      which ignores overall power and common phase. The largest distance of each
-      bin is kept; the score is the median over the bins.
+CSI   The amplitude of every subcarrier, relative to the whole packet, which takes
+      out power and phase. It is averaged over each bin; the score is how far
+      those averages move over the window: the square root of the variances
+      over the bins, added up over the subcarriers.
 
-A window scores only when all twenty bins have data. A score at or above its
-threshold counts, and the mode says whether walking needs both signals (the
-default), either one, or RSSI alone (the original T07 method).
+Up to four bins may be empty; they are left out of both scores. A score at or
+above its threshold counts, and the mode says whether walking needs both signals
+(the default), either one, RSSI alone (the original T07 method) or CSI alone.
 """
 
 import argparse
@@ -31,33 +32,43 @@ from analysis.replay_csi import TIMESTAMP_MODULUS, packet_format, parse_record, 
 # sites score 0–4 changes with isolated spikes of 7, while walking segments score
 # 10 or more. A general default, not calibrated per site; T08 validates it.
 DEFAULT_THRESHOLD_DB = 0.4
-# Provisional. Estimated from the T07 segment medians in docs/development-log.md:
-# empty 0.0026-0.0030, walking 0.0034-0.0037, but sitting still 0.0025-0.0035, so
-# CSI alone cannot tell walking from sitting. Not yet checked window by window.
-DEFAULT_CSI_THRESHOLD = 0.0032
-MODES = ("both", "either", "rssi")
+# Provisional. In recordings of 2026-12-23 without labels, windows with a steady RSSI had
+# a median of 0.016 and windows with a moving RSSI 0.032, with much overlap. Calibrate it
+# at each site. Not comparable with the CSI scores before that day, which measured the
+# distance between adjacent packets.
+DEFAULT_CSI_THRESHOLD = 0.025
+MODES = ("both", "either", "rssi", "csi")
 DEFAULT_MODE = "both"
 # The LLTF part of the CSI, without the first word, which the hardware may mark invalid.
 CSI_VALUES = slice(4, 128)
 WINDOW_US = 2_000_000
 BIN_US = 100_000
 BINS_PER_WINDOW = WINDOW_US // BIN_US
+MIN_BINS = 16  # A short stall in the Wi-Fi traffic must not throw the whole window away.
 
 
-def csi_samples(data):
-    """The I/Q values that are compared, with their energy; None when they carry no energy."""
+def csi_amplitudes(data):
+    """The amplitude of every subcarrier, scaled so that their squares add up to 1.
+
+    That takes out the transmit power and the phase. None when the CSI carries no energy.
+    """
     values = data[CSI_VALUES]
-    energy = sum(v * v for v in values)
-    return (values, energy) if energy else None
+    powers = [values[i] ** 2 + values[i + 1] ** 2 for i in range(0, len(values) - 1, 2)]
+    energy = sum(powers)
+    return [sqrt(power / energy) for power in powers] if energy else None
 
 
-def csi_distance(before, after):
-    """1 - |normalized complex correlation| of two csi_samples: 0 for the same channel shape."""
-    (a, energy_a), (b, energy_b) = before, after
-    real = sum(x * y for x, y in zip(a, b))
-    imaginary = sum(a[i + 1] * b[i] - a[i] * b[i + 1] for i in range(0, len(a), 2))
-    # Integers up to here, so the C core gets exactly the same double.
-    return 1 - sqrt((real * real + imaginary * imaginary) / (energy_a * energy_b))
+def amplitude_change(bins):
+    """How far the amplitudes move over a window: 0 when the channel stays as it is.
+
+    bins holds the average amplitudes of each bin. The variances of the subcarriers over
+    the bins add up, so 0.02 means that the channel moves by 2 % of its size.
+    """
+    variance = 0.0
+    for values in zip(*bins):
+        mean = sum(values) / len(values)
+        variance += sum((v - mean) ** 2 for v in values) / len(values)
+    return sqrt(variance)
 
 
 @dataclass(frozen=True)
@@ -76,11 +87,11 @@ def combine(mode, rssi_over, csi_over):
         return rssi_over and csi_over
     if mode == "either":
         return rssi_over or csi_over
-    return rssi_over
+    return csi_over if mode == "csi" else rssi_over
 
 
 class WalkWindows:
-    """Group device-time RSSI and CSI distances into scored 2 s windows."""
+    """Group device-time RSSI and CSI amplitudes into scored 2 s windows."""
 
     def __init__(self, threshold_db, csi_threshold=DEFAULT_CSI_THRESHOLD, mode=DEFAULT_MODE):
         if mode not in MODES:
@@ -90,10 +101,10 @@ class WalkWindows:
         self.mode = mode
         self.index = None
         self.bins = {}
-        self.peaks = {}
+        self.amplitudes = {}  # bin: (number of packets, sum of their amplitudes)
 
-    def push(self, time_us, rssi, distance):
-        """Add one packet. distance is None for the first packet, which has no predecessor."""
+    def push(self, time_us, rssi, amplitudes):
+        """Add one packet, with its csi_amplitudes."""
         index = time_us // WINDOW_US
         finished = []
         if self.index is None:
@@ -103,8 +114,8 @@ class WalkWindows:
             self.index += 1
         bin_index = time_us % WINDOW_US // BIN_US
         self.bins[bin_index] = rssi
-        if distance is not None:
-            self.peaks[bin_index] = max(distance, self.peaks.get(bin_index, distance))
+        count, total = self.amplitudes.get(bin_index, (0, [0.0] * len(amplitudes)))
+        self.amplitudes[bin_index] = count + 1, [a + b for a, b in zip(total, amplitudes)]
         return finished
 
     def finish(self):
@@ -114,16 +125,19 @@ class WalkWindows:
         self.index = None
         return [window]
 
+    def csi_score(self, bins):
+        return amplitude_change(bins)
+
     def _close(self):
         bins, self.bins = self.bins, {}
-        peaks, self.peaks = self.peaks, {}
+        amplitudes, self.amplitudes = self.amplitudes, {}
         start_s = self.index * WINDOW_US / 1e6
-        if len(bins) < BINS_PER_WINDOW:
+        if len(bins) < MIN_BINS:
             return Window(start_s, len(bins))
-        values = [bins[i] for i in range(BINS_PER_WINDOW)]
-        score = sum(abs(b - a) for a, b in zip(values, values[1:])) / (BINS_PER_WINDOW - 1)
-        # Only the very first packet lacks a distance, so at least 19 bins have a peak.
-        csi_score = median(peaks.values())
+        # Only bins right after one another are compared, so a gap adds no change of its own.
+        steps = [abs(bins[i] - bins[i - 1]) for i in bins if i - 1 in bins]
+        score = sum(steps) / len(steps)
+        csi_score = self.csi_score([[a / count for a in total] for count, total in amplitudes.values()])
         rssi_over = score >= self.threshold_db
         csi_over = csi_score >= self.csi_threshold
         return Window(start_s, len(bins), score, csi_score, rssi_over, csi_over,
@@ -153,21 +167,18 @@ class DeviceClock:
 
 
 class PacketScorer:
-    """Feed the packets of one format, compared with their predecessors, into windows."""
+    """Feed the packets of one format into windows."""
 
     def __init__(self, packet_format, windows):
         self.format = packet_format
         self.windows = windows
-        self.previous = None
         self.used = 0
 
-    def push(self, time_us, packet, rssi, samples):
-        if time_us is None or packet != self.format or samples is None:
+    def push(self, time_us, packet, rssi, amplitudes):
+        if time_us is None or packet != self.format or amplitudes is None:
             return []
-        distance = None if self.previous is None else csi_distance(self.previous, samples)
-        self.previous = samples
         self.used += 1
-        return self.windows.push(time_us, rssi, distance)
+        return self.windows.push(time_us, rssi, amplitudes)
 
 
 @dataclass(frozen=True)
@@ -182,23 +193,30 @@ class Analysis:
     segment_walking: bool | None
 
 
-def analyze(records, threshold_db, csi_threshold=DEFAULT_CSI_THRESHOLD, mode=DEFAULT_MODE):
-    """Score every 2 s window of one recording, using only its dominant packet format."""
+def score_records(records, windows):
+    """Feed one recording into windows, using only its dominant packet format.
+
+    Returns the format, the number of packets used and the finished windows.
+    """
     dominant = Counter(map(packet_format, records)).most_common(1)[0][0]
     clock = DeviceClock()
-    scorer = PacketScorer(dominant, WalkWindows(threshold_db, csi_threshold, mode))
+    scorer = PacketScorer(dominant, windows)
     finished = []
     for record in records:
         finished += scorer.push(clock.time_us(record), packet_format(record), record["rssi"],
-                                csi_samples(record["data"]))
-    finished += scorer.windows.finish()
+                                csi_amplitudes(record["data"]))
+    return dominant, scorer.used, finished + windows.finish()
 
+
+def analyze(records, threshold_db, csi_threshold=DEFAULT_CSI_THRESHOLD, mode=DEFAULT_MODE):
+    """Score every 2 s window of one recording, using only its dominant packet format."""
+    dominant, used, finished = score_records(records, WalkWindows(threshold_db, csi_threshold, mode))
     complete = [w for w in finished if w.score_db is not None]
     score_db = median(w.score_db for w in complete) if complete else None
     csi_score = median(w.csi_score for w in complete) if complete else None
     return Analysis(
         packet_format=dominant,
-        records_used=scorer.used,
+        records_used=used,
         windows=finished,
         complete_windows=len(complete),
         walking_windows=sum(1 for w in finished if w.walking),
@@ -237,7 +255,7 @@ class LiveDetector:
             except (ValueError, csv.Error, UnicodeError):
                 continue
             sample = (self.clock.time_us(record), packet_format(record), record["rssi"],
-                      csi_samples(record["data"]))
+                      csi_amplitudes(record["data"]))
             if self.scorer is None:
                 self.warmup.append(sample)
                 if len(self.warmup) < self.warmup_records:
@@ -253,12 +271,12 @@ class LiveDetector:
 
 
 def verdict_text(score_db, csi_score, rssi_over, csi_over):
-    """Both scores and whether each reached its threshold. CSI is shown in units of 0.001.
+    """Both scores and whether each reached its threshold. CSI is shown in percent.
 
     Only characters that cp950 can encode, so the output can be redirected on Windows.
     """
     return (f"RSSI {score_db:6.3f} dB {'達標' if rssi_over else '未達'}"
-            f"  CSI {csi_score * 1000:6.3f} {'達標' if csi_over else '未達'}")
+            f"  CSI {csi_score * 100:5.2f}% {'達標' if csi_over else '未達'}")
 
 
 def describe(window):
@@ -269,21 +287,21 @@ def describe(window):
     return f"{span}  {scores}  {'走動' if window.walking else '未走動'}"
 
 
-MODE_TEXT = {"both": "RSSI 和 CSI 都達門檻", "either": "RSSI 或 CSI 達門檻", "rssi": "只看 RSSI"}
+MODE_TEXT = {"both": "RSSI 和 CSI 都達門檻", "either": "RSSI 或 CSI 達門檻", "rssi": "只看 RSSI", "csi": "只看 CSI"}
 
 
 def describe_rule(threshold_db, csi_threshold, mode):
-    note = "，暫定值" if csi_threshold == DEFAULT_CSI_THRESHOLD else ""
-    return f"{MODE_TEXT[mode]}｜門檻 RSSI {threshold_db} dB、CSI {csi_threshold * 1000:g}（×0.001{note}）"
+    note = "（暫定值）" if csi_threshold == DEFAULT_CSI_THRESHOLD else ""
+    return f"{MODE_TEXT[mode]}｜門檻 RSSI {threshold_db} dB、CSI {csi_threshold * 100:g}%{note}"
 
 
 def add_rule_arguments(parser):
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_DB,
                         help=f"RSSI 走動門檻（dB），預設 {DEFAULT_THRESHOLD_DB}")
     parser.add_argument("--csi-threshold", type=float, default=DEFAULT_CSI_THRESHOLD,
-                        help=f"CSI 走動門檻，預設 {DEFAULT_CSI_THRESHOLD}（尚未校準）")
+                        help=f"CSI 走動門檻，0.01 代表 1%%，預設 {DEFAULT_CSI_THRESHOLD}（尚未校準）")
     parser.add_argument("--mode", choices=MODES, default=DEFAULT_MODE,
-                        help="both：兩者都達門檻（預設）；either：任一達門檻；rssi：只看 RSSI")
+                        help="both：兩者都達門檻（預設）；either：任一達門檻；rssi：只看 RSSI；csi：只看 CSI")
 
 
 def load_records(raw_log, capture_metadata):

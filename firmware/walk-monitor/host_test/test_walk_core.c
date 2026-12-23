@@ -16,6 +16,9 @@ static int failures;
         }                                                                       \
     } while (0)
 
+/* Two subcarriers with normalized amplitudes 0.6 and 0.8. */
+static const walk_csi_t STEADY = {.values = {6, 0, 0, 8}, .count = 4, .energy = 100};
+
 /* ---- collectors ---- */
 
 typedef struct {
@@ -23,13 +26,21 @@ typedef struct {
     walk_window_t items[64];
 } windows_seen_t;
 
-static void collect_window(void *ctx, const walk_window_t *window)
+static void collect_every_window(void *ctx, const walk_window_t *window)
 {
     windows_seen_t *seen = ctx;
     if (seen->count < 64) {
         seen->items[seen->count] = *window;
     }
     seen->count++;
+}
+
+/* Only the windows that follow one another without overlap, as the Python detector has them. */
+static void collect_window(void *ctx, const walk_window_t *window)
+{
+    if (walk_window_aligned(window)) {
+        collect_every_window(ctx, window);
+    }
 }
 
 typedef struct {
@@ -48,7 +59,7 @@ static void collect_event(void *ctx, const walk_event_t *event)
 
 static walk_rule_t rule(walk_mode_t mode, double threshold_db)
 {
-    walk_rule_t r = {.threshold_db = threshold_db, .csi_threshold = 0.0032, .mode = mode};
+    walk_rule_t r = {.threshold_db = threshold_db, .csi_threshold = 0.025, .mode = mode};
     return r;
 }
 
@@ -57,7 +68,7 @@ static void push_window(walk_windows_t *windows, int64_t index, const int *rssi,
 {
     for (int i = 0; i < WALK_BINS; i++) {
         walk_windows_push(windows, (uint64_t)(index * WALK_WINDOW_US + i * WALK_BIN_US), rssi[i],
-                          0.0, collect_window, seen);
+                          &STEADY, collect_window, seen);
     }
 }
 
@@ -124,7 +135,7 @@ static void test_full_window_scores_mean_adjacent_difference(void)
     }
     push_window(&windows, 0, rssi, &seen);
     CHECK(seen.count == 0);  /* reported only once a later packet ends it */
-    walk_windows_push(&windows, WALK_WINDOW_US, -31, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, WALK_WINDOW_US, -31, &STEADY, collect_window, &seen);
     CHECK(seen.count == 1);
     CHECK(seen.items[0].start_us == 0);
     CHECK(seen.items[0].complete && seen.items[0].filled_bins == WALK_BINS);
@@ -142,7 +153,7 @@ static void test_score_at_threshold_counts_as_walking(void)
         rssi[i] = (i < 9) ? -30 - (i % 2) : -30;  /* 8 one-dB changes */
     }
     push_window(&windows, 0, rssi, &seen);
-    walk_windows_push(&windows, WALK_WINDOW_US, -30, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, WALK_WINDOW_US, -30, &STEADY, collect_window, &seen);
     CHECK(seen.count == 1 && seen.items[0].walking);
 }
 
@@ -155,9 +166,9 @@ static void test_last_rssi_in_a_bin_wins(void)
     for (int i = 0; i < WALK_BINS; i++) {
         rssi[i] = -40;
     }
-    walk_windows_push(&windows, 50000, -10, 0.0, collect_window, &seen);  /* overwritten below */
+    walk_windows_push(&windows, 50000, -10, &STEADY, collect_window, &seen);  /* overwritten below */
     push_window(&windows, 0, rssi, &seen);
-    walk_windows_push(&windows, WALK_WINDOW_US, -40, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, WALK_WINDOW_US, -40, &STEADY, collect_window, &seen);
     CHECK(seen.count == 1 && seen.items[0].score_db == 0.0);
 }
 
@@ -166,11 +177,99 @@ static void test_incomplete_window_is_not_scored(void)
     walk_windows_t windows;
     walk_windows_init(&windows, rule(WALK_MODE_RSSI, 0.4));
     windows_seen_t seen = {0};
-    walk_windows_push(&windows, 0, -30, 0.0, collect_window, &seen);
-    walk_windows_push(&windows, 300000, -50, 0.0, collect_window, &seen);
-    walk_windows_push(&windows, WALK_WINDOW_US + 1, -30, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, 0, -30, &STEADY, collect_window, &seen);
+    walk_windows_push(&windows, 300000, -50, &STEADY, collect_window, &seen);
+    walk_windows_push(&windows, WALK_WINDOW_US + 1, -30, &STEADY, collect_window, &seen);
     CHECK(seen.count == 1);
     CHECK(!seen.items[0].complete && seen.items[0].filled_bins == 2 && !seen.items[0].walking);
+}
+
+static void test_four_empty_bins_are_tolerated_and_five_are_not(void)
+{
+    for (int missing = 4; missing <= 5; missing++) {
+        walk_windows_t windows;
+        walk_windows_init(&windows, rule(WALK_MODE_RSSI, 0.4));
+        windows_seen_t seen = {0};
+        for (int i = 0; i <= WALK_BINS; i++) {
+            if (i >= 6 && i < 6 + missing) {
+                continue;
+            }
+            /* 1 dB steps before the gap, a 20 dB jump across it, then steady */
+            walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, i < 6 ? -30 - i % 2 : -50, &STEADY,
+                              collect_window, &seen);
+        }
+        CHECK(seen.count == 1 && seen.items[0].filled_bins == WALK_BINS - missing);
+        CHECK(seen.items[0].complete == (missing == 4));
+        CHECK(missing == 5 || seen.items[0].score_db == 5.0 / 14);
+    }
+}
+
+static void test_a_window_ends_every_half_second(void)
+{
+    walk_windows_t windows;
+    walk_windows_init(&windows, rule(WALK_MODE_RSSI, 0.4));
+    windows_seen_t seen = {0};
+    for (int i = 0; i <= 30; i++) {  /* steady for 2 s, then 1 dB steps */
+        walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, i < 20 ? -30 : -31 + i % 2, &STEADY,
+                          collect_every_window, &seen);
+    }
+    CHECK(seen.count == 3);
+    for (int i = 0; i < 3; i++) {
+        CHECK(seen.items[i].start_us == i * 500000 && seen.items[i].complete);
+        CHECK(seen.items[i].score_db == 5.0 * i / 19);
+        CHECK(walk_window_aligned(&seen.items[i]) == (i == 0));
+    }
+    CHECK(seen.items[2].walking);
+}
+
+/* Every overlapping window must equal the first window of a detector started at its beginning. */
+static void test_overlapping_windows_equal_separate_ones(void)
+{
+    enum { BINS = 200 };
+    int rssi[BINS];
+    walk_csi_t csi[BINS];
+    bool present[BINS];
+    srand(5);
+    for (int i = 0; i < BINS; i++) {
+        rssi[i] = -30 - rand() % 4;
+        csi[i] = (walk_csi_t){.values = {6, 0, 0, (int8_t)(7 + rand() % 2)}, .count = 4};
+        csi[i].energy = 36 + csi[i].values[3] * csi[i].values[3];
+        present[i] = i == 0 || rand() % 6;
+    }
+    present[BINS - 1] = true;
+    walk_windows_t windows;
+    walk_windows_init(&windows, rule(WALK_MODE_BOTH, 0.4));
+    windows_seen_t all = {0};
+    for (int i = 0; i < BINS; i++) {
+        if (present[i]) {
+            walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, rssi[i], &csi[i], collect_every_window, &all);
+        }
+    }
+    CHECK(all.count == (BINS - WALK_BINS - 1) / 5 + 1);
+    int scored = 0;
+    for (int w = 0; w < all.count && w < 64; w++) {
+        walk_windows_t separate;
+        walk_windows_init(&separate, rule(WALK_MODE_BOTH, 0.4));
+        windows_seen_t one = {0};
+        walk_windows_push(&separate, 0, 0, &STEADY, collect_window, &one);
+        separate.filled = 0;
+        for (int i = 0; i < WALK_BINS; i++) {
+            if (present[5 * w + i]) {
+                walk_windows_push(&separate, (uint64_t)i * WALK_BIN_US, rssi[5 * w + i], &csi[5 * w + i],
+                                  collect_window, &one);
+            }
+        }
+        walk_windows_push(&separate, WALK_WINDOW_US, 0, &STEADY, collect_window, &one);
+        CHECK(one.count == 1);
+        CHECK(all.items[w].start_us == w * 500000);
+        CHECK(all.items[w].filled_bins == one.items[0].filled_bins);
+        CHECK(all.items[w].complete == one.items[0].complete);
+        CHECK(all.items[w].score_db == one.items[0].score_db);
+        CHECK(all.items[w].csi_score == one.items[0].csi_score);
+        CHECK(all.items[w].walking == one.items[0].walking);
+        scored += all.items[w].complete;
+    }
+    CHECK(scored > 5 && scored < all.count);
 }
 
 static void test_gap_reports_empty_windows(void)
@@ -178,8 +277,8 @@ static void test_gap_reports_empty_windows(void)
     walk_windows_t windows;
     walk_windows_init(&windows, rule(WALK_MODE_RSSI, 0.4));
     windows_seen_t seen = {0};
-    walk_windows_push(&windows, 0, -30, 0.0, collect_window, &seen);
-    walk_windows_push(&windows, 3 * WALK_WINDOW_US, -30, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, 0, -30, &STEADY, collect_window, &seen);
+    walk_windows_push(&windows, 3 * WALK_WINDOW_US, -30, &STEADY, collect_window, &seen);
     CHECK(seen.count == 3);
     CHECK(seen.items[1].start_us == 2000000 && seen.items[1].filled_bins == 0);
     CHECK(seen.items[2].start_us == 4000000 && seen.items[2].filled_bins == 0);
@@ -190,8 +289,8 @@ static void test_first_window_index_follows_first_time(void)
     walk_windows_t windows;
     walk_windows_init(&windows, rule(WALK_MODE_RSSI, 0.4));
     windows_seen_t seen = {0};
-    walk_windows_push(&windows, 5 * WALK_WINDOW_US + 10, -30, 0.0, collect_window, &seen);
-    walk_windows_push(&windows, 6 * WALK_WINDOW_US, -30, 0.0, collect_window, &seen);
+    walk_windows_push(&windows, 5 * WALK_WINDOW_US + 10, -30, &STEADY, collect_window, &seen);
+    walk_windows_push(&windows, 6 * WALK_WINDOW_US, -30, &STEADY, collect_window, &seen);
     CHECK(seen.count == 1 && seen.items[0].start_us == 10000000);
 }
 
@@ -209,55 +308,100 @@ static walk_packet_t packet(int32_t id, uint32_t timestamp, int rssi, int len)
     return p;
 }
 
-/* Inverts the I/Q pairs from first_pair on; from pair 33, half of the 62 that count. */
-static void invert_csi(walk_packet_t *p, int first_pair)
+/* Doubles the I/Q pairs from first_pair on; from pair 33, half of the 62 that count. */
+static void boost_csi(walk_packet_t *p, int first_pair)
 {
     for (int i = 2 * first_pair; i < WALK_CSI_VALUES; i++) {
-        p->csi[i] = (int8_t)-p->csi[i];
+        p->csi[i] = (int8_t)(2 * p->csi[i]);
     }
 }
 
-/* ---- CSI distance ---- */
-
-static double distance(const walk_packet_t *before, const walk_packet_t *after)
+static bool near(double value, double expected)
 {
-    walk_csi_t a, b;
-    CHECK(walk_csi_load(&a, before->csi, before->format.len));
-    CHECK(walk_csi_load(&b, after->csi, after->format.len));
-    return walk_csi_distance(&a, &b);
+    return fabs(value - expected) < 1e-6;
 }
 
-static void test_csi_distance_is_one_for_uncorrelated_and_zero_for_same_shape(void)
+/* ---- CSI score ---- */
+
+/* The score of one window that alternates between two packets, 100 ms each. */
+static double alternating_score(const walk_packet_t *even, const walk_packet_t *odd)
+{
+    walk_csi_t csi[2];
+    CHECK(walk_csi_load(&csi[0], even->csi, even->format.len));
+    CHECK(walk_csi_load(&csi[1], odd->csi, odd->format.len));
+    walk_windows_t windows;
+    walk_windows_init(&windows, rule(WALK_MODE_BOTH, 0.4));
+    windows_seen_t seen = {0};
+    for (int i = 0; i <= WALK_BINS; i++) {
+        walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, -30, &csi[i % 2], collect_window, &seen);
+    }
+    CHECK(seen.count == 1 && seen.items[0].complete);
+    return seen.items[0].csi_score;
+}
+
+/* Between a steady and a half boosted packet every subcarrier moves half its difference. */
+static double boosted_score(void)
+{
+    double steady = 1 / sqrt(62), weak = 1 / sqrt(155), strong = 2 / sqrt(155);
+    return sqrt(31 * ((steady - weak) * (steady - weak) + (strong - steady) * (strong - steady))) / 2;
+}
+
+static void test_csi_score_adds_up_the_change_of_every_subcarrier(void)
 {
     walk_packet_t steady = packet(1, 0, -30, 128);
     walk_packet_t changed = steady;
-    invert_csi(&changed, 33);
-    CHECK(distance(&steady, &steady) == 0.0);
-    CHECK(distance(&steady, &changed) == 1.0);
+    boost_csi(&changed, 33);
+    CHECK(near(alternating_score(&steady, &steady), 0.0));
+    CHECK(near(alternating_score(&steady, &changed), boosted_score()));
 }
 
-static void test_csi_distance_ignores_power_phase_and_first_word(void)
+/* One window of STEADY in which bins from `from` up to `to` look different. */
+static walk_window_t window_with_change(int from, int to)
+{
+    const walk_csi_t other = {.values = {8, 0, 0, 6}, .count = 4, .energy = 100};
+    walk_windows_t windows;
+    walk_windows_init(&windows, rule(WALK_MODE_BOTH, 0.4));
+    windows_seen_t seen = {0};
+    for (int i = 0; i <= WALK_BINS; i++) {
+        walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, -30, i >= from && i < to ? &other : &STEADY,
+                          collect_window, &seen);
+    }
+    CHECK(seen.count == 1 && seen.items[0].complete);
+    return seen.items[0];
+}
+
+static void test_steady_csi_score_leaves_out_half_a_second(void)
+{
+    walk_window_t jump = window_with_change(8, 13);
+    CHECK(jump.csi_score > 0.1);
+    CHECK(near(jump.csi_steady, 0.0));
+    walk_window_t lasting = window_with_change(8, 15);
+    CHECK(lasting.csi_steady > 0.05 && lasting.csi_steady < lasting.csi_score);
+}
+
+static void test_csi_score_ignores_power_phase_and_first_word(void)
 {
     walk_packet_t steady = packet(1, 0, -30, 128);
     walk_packet_t louder = steady, rotated = steady, first_word = steady;
     for (int i = 0; i < WALK_CSI_VALUES; i += 2) {
         louder.csi[i] = 6;
         louder.csi[i + 1] = -8;
-        rotated.csi[i] = 4;
-        rotated.csi[i + 1] = 3;
+        rotated.csi[i] = i % 4 ? 4 : -5;
+        rotated.csi[i + 1] = i % 4 ? 3 : 0;
     }
     first_word.csi[0] = 99;
     first_word.csi[3] = -99;
-    CHECK(distance(&steady, &louder) == 0.0);
-    CHECK(distance(&steady, &rotated) == 0.0);
-    CHECK(distance(&steady, &first_word) == 0.0);
+    CHECK(near(alternating_score(&steady, &louder), 0.0));
+    CHECK(near(alternating_score(&steady, &rotated), 0.0));
+    CHECK(near(alternating_score(&steady, &first_word), 0.0));
 }
 
 static void test_csi_at_full_scale_does_not_overflow(void)
 {
-    walk_packet_t full = packet(1, 0, -30, 128);
+    walk_packet_t steady = packet(1, 0, -30, 128);
+    walk_packet_t full = steady;
     memset(full.csi, -128, sizeof full.csi);
-    CHECK(distance(&full, &full) == 0.0);
+    CHECK(near(alternating_score(&steady, &full), 0.0));  /* both flat over the subcarriers */
 }
 
 static void test_csi_without_energy_is_unusable(void)
@@ -272,14 +416,15 @@ static void test_csi_without_energy_is_unusable(void)
 
 /* ---- both signals ---- */
 
-static walk_window_t fused_window(walk_mode_t mode, bool rssi_moves, double csi)
+static walk_window_t fused_window(walk_rule_t rule_used, bool rssi_moves, bool csi_moves)
 {
     walk_windows_t windows;
-    walk_windows_init(&windows, rule(mode, 0.4));
+    walk_windows_init(&windows, rule_used);
     windows_seen_t seen = {0};
+    const walk_csi_t other = {.values = {8, 0, 0, 6}, .count = 4, .energy = 100};
     for (int i = 0; i <= WALK_BINS; i++) {
-        walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, rssi_moves ? -30 - i % 2 : -30, csi,
-                          collect_window, &seen);
+        walk_windows_push(&windows, (uint64_t)i * WALK_BIN_US, rssi_moves ? -30 - i % 2 : -30,
+                          csi_moves && i % 2 ? &other : &STEADY, collect_window, &seen);
     }
     CHECK(seen.count == 1 && seen.items[0].complete);
     return seen.items[0];
@@ -287,49 +432,52 @@ static walk_window_t fused_window(walk_mode_t mode, bool rssi_moves, double csi)
 
 static void test_modes_combine_rssi_and_csi(void)
 {
-    const double moving = 0.004, still = 0.001;
-    CHECK(fused_window(WALK_MODE_BOTH, true, moving).walking);
-    CHECK(!fused_window(WALK_MODE_BOTH, true, still).walking);
-    CHECK(!fused_window(WALK_MODE_BOTH, false, moving).walking);
-    CHECK(fused_window(WALK_MODE_EITHER, true, still).walking);
-    CHECK(fused_window(WALK_MODE_EITHER, false, moving).walking);
-    CHECK(!fused_window(WALK_MODE_EITHER, false, still).walking);
-    CHECK(fused_window(WALK_MODE_RSSI, true, still).walking);
-    CHECK(!fused_window(WALK_MODE_RSSI, false, moving).walking);
-    CHECK(fused_window(WALK_MODE_BOTH, true, 0.0032).walking);  /* at the threshold */
+    const struct { walk_mode_t mode; bool rssi, csi, walking; } cases[] = {
+        {WALK_MODE_BOTH, true, true, true},     {WALK_MODE_BOTH, true, false, false},
+        {WALK_MODE_BOTH, false, true, false},   {WALK_MODE_EITHER, true, false, true},
+        {WALK_MODE_EITHER, false, true, true},  {WALK_MODE_EITHER, false, false, false},
+        {WALK_MODE_RSSI, true, false, true},    {WALK_MODE_RSSI, false, true, false},
+        {WALK_MODE_CSI, false, true, true},     {WALK_MODE_CSI, true, false, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        CHECK(fused_window(rule(cases[i].mode, 0.4), cases[i].rssi, cases[i].csi).walking == cases[i].walking);
+    }
+    walk_rule_t at_threshold = rule(WALK_MODE_BOTH, 0.4);
+    at_threshold.csi_threshold = fused_window(at_threshold, true, true).csi_score;
+    CHECK(fused_window(at_threshold, true, true).walking);
 }
 
-static void test_csi_score_is_the_median_of_bin_peaks(void)
+static void test_csi_score_averages_each_bin_first(void)
 {
+    /* Two packets that differ share every bin, so the bins are alike; then every other bin
+     * holds only the first of them, which is half their difference away from the rest. */
+    const walk_csi_t other = {.values = {8, 0, 0, 6}, .count = 4, .energy = 100};
     walk_windows_t windows;
     walk_windows_init(&windows, rule(WALK_MODE_BOTH, 0.4));
     windows_seen_t seen = {0};
-    walk_windows_push(&windows, 0, -30, -1.0, collect_window, &seen);  /* no predecessor */
-    for (int i = 1; i < WALK_BINS; i++) {
+    for (int i = 0; i <= 2 * WALK_BINS; i++) {
         uint64_t t = (uint64_t)i * WALK_BIN_US;
-        walk_windows_push(&windows, t, -30, i, collect_window, &seen);
-        walk_windows_push(&windows, t + 1, -30, 0.0, collect_window, &seen);
-    }
-    for (int i = 0; i <= WALK_BINS; i++) {
-        walk_windows_push(&windows, WALK_WINDOW_US + (uint64_t)i * WALK_BIN_US, -30, i,
-                          collect_window, &seen);
+        walk_windows_push(&windows, t, -30, &STEADY, collect_window, &seen);
+        if (i < WALK_BINS || i % 2) {
+            walk_windows_push(&windows, t + 1, -30, &other, collect_window, &seen);
+        }
     }
     CHECK(seen.count == 2);
-    CHECK(seen.items[0].csi_score == 10.0);  /* 19 bins: 1..19 */
-    CHECK(seen.items[1].csi_score == 9.5);   /* 20 bins: 0..19 */
+    CHECK(near(seen.items[0].csi_score, 0.0));
+    CHECK(near(seen.items[1].csi_score, sqrt(2 * 0.05 * 0.05)));
 }
 
 static void test_mode_names_round_trip_and_unknown_is_rejected(void)
 {
-    walk_mode_t modes[] = {WALK_MODE_BOTH, WALK_MODE_EITHER, WALK_MODE_RSSI};
-    const char *names[] = {"both", "either", "rssi"};
-    for (int i = 0; i < 3; i++) {
+    walk_mode_t modes[] = {WALK_MODE_BOTH, WALK_MODE_EITHER, WALK_MODE_RSSI, WALK_MODE_CSI};
+    const char *names[] = {"both", "either", "rssi", "csi"};
+    for (int i = 0; i < 4; i++) {
         walk_mode_t parsed;
         CHECK(strcmp(walk_mode_name(modes[i]), names[i]) == 0);
         CHECK(walk_mode_parse(names[i], &parsed) && parsed == modes[i]);
     }
     walk_mode_t unchanged = WALK_MODE_RSSI;
-    CHECK(!walk_mode_parse("csi", &unchanged) && unchanged == WALK_MODE_RSSI);
+    CHECK(!walk_mode_parse("csi+rssi", &unchanged) && unchanged == WALK_MODE_RSSI);
 }
 
 static void test_detector_needs_changing_csi_as_well_as_rssi(void)
@@ -341,12 +489,12 @@ static void test_detector_needs_changing_csi_as_well_as_rssi(void)
         for (int i = 0; i < WALK_WARMUP_PACKETS + 1; i++) {
             walk_packet_t p = packet(i, (uint32_t)i * WALK_BIN_US, -30 - i % 2, 128);
             if (csi_changes && i % 2) {
-                invert_csi(&p, 33);
+                boost_csi(&p, 33);
             }
             walk_detector_push(detector, &p, collect_window, &seen);
         }
         CHECK(seen.count == 5);
-        CHECK(seen.items[0].score_db == 1.0 && seen.items[0].csi_score == csi_changes);
+        CHECK(seen.items[0].score_db == 1.0 && near(seen.items[0].csi_score, csi_changes ? boosted_score() : 0.0));
         CHECK(seen.items[4].walking == (csi_changes == 1));
         free(detector);
     }
@@ -385,6 +533,35 @@ static void test_detector_tie_goes_to_first_seen_format(void)
         walk_detector_push(detector, &p, NULL, NULL);
     }
     CHECK(detector->locked && detector->format.len == 384);
+    free(detector);
+}
+
+static void test_detector_locks_again_when_its_format_disappears(void)
+{
+    walk_detector_t *detector = malloc(sizeof *detector);
+    walk_detector_init(detector, rule(WALK_MODE_RSSI, 0.4));
+    windows_seen_t seen = {0};
+    int32_t id = 0;
+    for (; id < 200; id++) {
+        walk_packet_t p = packet(id, (uint32_t)id * 10000, -30, 128);
+        walk_detector_push(detector, &p, collect_window, &seen);
+    }
+    /* The router moves to another channel; one stray old packet starts the count again. */
+    for (; id < 200 + 2 * WALK_RELOCK_PACKETS; id++) {
+        walk_packet_t p = packet(id, (uint32_t)id * 10000, -30, 128);
+        p.format.channel = id == 300 ? 6 : 11;
+        walk_detector_push(detector, &p, collect_window, &seen);
+        if (id == 300 + WALK_RELOCK_PACKETS - 1) {
+            CHECK(detector->locked && detector->format.channel == 6);
+        }
+    }
+    CHECK(detector->locked && detector->format.channel == 11);
+    for (; id < 1300; id++) {
+        walk_packet_t p = packet(id, (uint32_t)id * 10000, -30, 128);
+        p.format.channel = 11;
+        walk_detector_push(detector, &p, collect_window, &seen);
+    }
+    CHECK(seen.count > 1 && seen.items[seen.count - 1].complete);
     free(detector);
 }
 
@@ -562,8 +739,65 @@ static void test_led_blinks_yellow_fast_without_sensing(void)
     CHECK(walk_led_for(WALK_STATE_NO_SENSING, true, 400000) == WALK_LED_YELLOW);
 }
 
+/* ---- activity over the last day ---- */
+
+static void test_activity_adds_up_time_and_starts_in_ten_minute_bins(void)
+{
+    static walk_activity_t activity;
+    walk_activity_init(&activity);
+    CHECK(walk_activity_bin(&activity, 0) == NULL);
+    for (int i = 0; i < 6; i++) {
+        walk_activity_add(&activity, 100 + i / 2, i < 4 ? WALK_STATE_WALKING : WALK_STATE_IDLE);
+    }
+    walk_activity_start(&activity, 100);
+    walk_activity_add(&activity, 103, WALK_STATE_NO_SENSING);
+    walk_activity_add(&activity, 103, WALK_STATE_WAITING);
+    walk_activity_add(&activity, WALK_ACTIVITY_BIN_S, WALK_STATE_IDLE);
+    const walk_activity_bin_t *first = walk_activity_bin(&activity, 0);
+    CHECK(first && first->walking_hops == 4 && first->sensed_hops == 6 && first->starts == 1);
+    const walk_activity_bin_t *second = walk_activity_bin(&activity, 1);
+    CHECK(second && second->walking_hops == 0 && second->sensed_hops == 1 && second->starts == 0);
+    CHECK(walk_activity_bin(&activity, 2) == NULL);
+}
+
+static void test_activity_forgets_what_is_older_than_a_day(void)
+{
+    static walk_activity_t activity;
+    walk_activity_init(&activity);
+    for (int bin = 0; bin < WALK_ACTIVITY_BINS + 1; bin++) {
+        if (bin != 5) {
+            walk_activity_add(&activity, (int64_t)bin * WALK_ACTIVITY_BIN_S, WALK_STATE_WALKING);
+        }
+    }
+    CHECK(walk_activity_bin(&activity, 0) == NULL);  /* its place went to the newest */
+    CHECK(walk_activity_bin(&activity, 1)->walking_hops == 1);
+    CHECK(walk_activity_bin(&activity, 5)->sensed_hops == 0);
+    CHECK(walk_activity_bin(&activity, WALK_ACTIVITY_BINS)->walking_hops == 1);
+    walk_activity_add(&activity, 1000LL * WALK_ACTIVITY_BIN_S, WALK_STATE_IDLE);
+    for (int64_t bin = 1001 - WALK_ACTIVITY_BINS; bin < 1000; bin++) {
+        CHECK(walk_activity_bin(&activity, bin)->sensed_hops == 0);
+    }
+    CHECK(walk_activity_bin(&activity, 1000)->sensed_hops == 1);
+}
+
+static void test_a_full_activity_bin_does_not_overflow(void)
+{
+    static walk_activity_t activity;
+    walk_activity_init(&activity);
+    for (int i = 0; i < 70000; i++) {
+        walk_activity_add(&activity, 1, WALK_STATE_WALKING);
+        walk_activity_start(&activity, 1);
+    }
+    const walk_activity_bin_t *bin = walk_activity_bin(&activity, 0);
+    CHECK(bin->walking_hops == UINT16_MAX && bin->sensed_hops == UINT16_MAX && bin->starts == UINT16_MAX);
+}
+
 int main(void)
 {
+    test_steady_csi_score_leaves_out_half_a_second();
+    test_activity_adds_up_time_and_starts_in_ten_minute_bins();
+    test_activity_forgets_what_is_older_than_a_day();
+    test_a_full_activity_bin_does_not_overflow();
     test_clock_starts_at_zero_and_advances_by_timestamp_delta();
     test_clock_handles_timestamp_wraparound();
     test_clock_rejects_repeated_id_and_measures_next_step_from_it();
@@ -572,16 +806,20 @@ int main(void)
     test_score_at_threshold_counts_as_walking();
     test_last_rssi_in_a_bin_wins();
     test_incomplete_window_is_not_scored();
+    test_four_empty_bins_are_tolerated_and_five_are_not();
+    test_a_window_ends_every_half_second();
+    test_overlapping_windows_equal_separate_ones();
     test_gap_reports_empty_windows();
     test_first_window_index_follows_first_time();
     test_detector_locks_dominant_format_after_warmup_and_replays_it();
     test_detector_tie_goes_to_first_seen_format();
-    test_csi_distance_is_one_for_uncorrelated_and_zero_for_same_shape();
-    test_csi_distance_ignores_power_phase_and_first_word();
+    test_detector_locks_again_when_its_format_disappears();
+    test_csi_score_adds_up_the_change_of_every_subcarrier();
+    test_csi_score_ignores_power_phase_and_first_word();
     test_csi_at_full_scale_does_not_overflow();
     test_csi_without_energy_is_unusable();
     test_modes_combine_rssi_and_csi();
-    test_csi_score_is_the_median_of_bin_peaks();
+    test_csi_score_averages_each_bin_first();
     test_mode_names_round_trip_and_unknown_is_rejected();
     test_detector_needs_changing_csi_as_well_as_rssi();
     test_first_idle_window_after_boot_sends_no_event();
