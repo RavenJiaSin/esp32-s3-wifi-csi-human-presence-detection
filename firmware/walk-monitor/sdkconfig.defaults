@@ -17,5 +17,9 @@ CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 # Web page and status API.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 
-# 8 MB flash: room for the app to grow (web page, later trigger hardware).
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# 8 MB flash: 1.5 MB for the app, the rest for photos.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Camera work stays off the Wi-Fi core.
+CONFIG_CAMERA_CORE1=y

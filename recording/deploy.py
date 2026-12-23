@@ -19,7 +19,7 @@ EXAMPLE = "examples/get-started/csi_recv_router"
 PATCH = Path(__file__).with_name("firmware") / "csi_recv_router-idf-6.1.patch"
 MONITOR_SOURCE = Path(__file__).resolve().parents[1] / "firmware" / "walk-monitor"
 MONITOR_SOURCE_DIRS = ("main", "components")
-MONITOR_SOURCE_FILES = ("CMakeLists.txt", "sdkconfig.defaults", "dependencies.lock")
+MONITOR_SOURCE_FILES = ("CMakeLists.txt", "sdkconfig.defaults", "partitions.csv", "dependencies.lock")
 
 
 def prepare_project(project):

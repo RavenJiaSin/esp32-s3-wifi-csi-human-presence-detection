@@ -11,6 +11,7 @@ typedef struct {
     int quiet_windows;
     bool trigger_enabled;
     bool usb_csi;
+    bool auto_photo;  /* take photos while walking */
 } walk_settings_t;
 
 #define SETTINGS_THRESHOLD_MIN 0.05

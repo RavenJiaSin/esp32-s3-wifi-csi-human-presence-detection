@@ -25,18 +25,18 @@ test("decide follows the board's three modes and counts a score at the threshold
   assert.deepEqual(["both", "either", "rssi"].map(m => at(m, 0.1, 0.005)), [false, true, false]);
 });
 
-test("tally counts missed walking and false alarms, still separately from empty", () => {
+test("tally counts missed walking and false alarms", () => {
   const steps = {
-    empty: windows(4, i => i === 0 ? 1 : 0, () => 0), still: windows(6, i => i < 2 ? 1 : 0, () => 0),
+    idle: windows(10, i => i < 3 ? 1 : 0, () => 0),
     walk: windows(5, i => i === 0 ? 0 : 1, () => 0),
   };
   const result = plain(core.tally({ mode: "rssi", threshold_db: 0.5, csi_threshold: 1 }, steps));
-  assert.deepEqual(result, { missed: 1, walk: 5, alarms: { empty: 1, still: 2 }, quiet: 10, error: (1 / 5 + 3 / 10) / 2 });
+  assert.deepEqual(result, { missed: 1, walk: 5, alarms: 3, idle: 10, error: (1 / 5 + 3 / 10) / 2 });
 });
 
 test("cleanly separated scores give no errors and a threshold in the middle of the gap", () => {
   const steps = {
-    empty: windows(30, i => 0.05 * (i % 3), () => 0.002), still: windows(30, i => 0.1 * (i % 3), () => 0.0022),
+    idle: windows(30, i => 0.1 * (i % 3), i => 0.002 + 0.0002 * (i % 2)),
     walk: windows(30, i => 0.6 + 0.05 * (i % 4), () => 0.004),
   };
   const { options } = core.suggest(steps);
@@ -47,8 +47,7 @@ test("cleanly separated scores give no errors and a threshold in the middle of t
 
 test("both is recommended when each signal alone raises false alarms", () => {
   const steps = {
-    empty: windows(30, i => i % 5 === 0 ? 0.9 : 0.1, () => 0.002),
-    still: windows(30, () => 0.1, i => i % 5 === 0 ? 0.006 : 0.002),
+    idle: windows(30, i => i % 5 === 0 ? 0.9 : 0.1, i => i % 5 === 1 ? 0.006 : 0.002),
     walk: windows(30, i => 0.8 + 0.01 * (i % 3), i => 0.005 + 0.0001 * (i % 3)),
   };
   const result = core.suggest(steps);
@@ -59,8 +58,7 @@ test("both is recommended when each signal alone raises false alarms", () => {
 
 test("RSSI alone is recommended when CSI carries no information", () => {
   const steps = {
-    empty: windows(30, () => 0.1, i => 0.002 + 0.0001 * (i % 10)),
-    still: windows(30, () => 0.2, i => 0.002 + 0.0001 * (i % 10)),
+    idle: windows(30, i => i % 2 ? 0.1 : 0.2, i => 0.002 + 0.0001 * (i % 10)),
     walk: windows(30, () => 0.8, i => 0.002 + 0.0001 * (i % 10)),
   };
   assert.equal(core.suggest(steps).best.rule.mode, "rssi");
@@ -68,14 +66,14 @@ test("RSSI alone is recommended when CSI carries no information", () => {
 
 test("scores that overlap completely are reported as not separable", () => {
   const same = () => windows(30, i => 0.1 * (i % 6), i => 0.002 + 0.0001 * (i % 7));
-  assert.equal(core.suggest({ empty: same(), still: same(), walk: same() }).separable, false);
+  assert.equal(core.suggest({ idle: same(), walk: same() }).separable, false);
   const flat = () => windows(30, () => 0, () => 0.002);
-  assert.equal(core.suggest({ empty: flat(), still: flat(), walk: flat() }).separable, false);
+  assert.equal(core.suggest({ idle: flat(), walk: flat() }).separable, false);
 });
 
 test("a few extreme CSI scores while walking do not move the thresholds", () => {
   const steps = extreme => ({
-    empty: windows(30, i => 0.05 * (i % 3), i => 0.002 + 0.00001 * i), still: windows(30, i => 0.1 * (i % 3), () => 0.0022),
+    idle: windows(30, i => 0.1 * (i % 3), i => 0.002 + 0.00001 * i),
     walk: windows(30, i => 0.6 + 0.05 * (i % 4), i => i >= 22 && extreme ? 0.875 : 0.004 + 0.00001 * i),
   });
   const rules = extreme => plain(core.suggest(steps(extreme)).options.map(o => o.rule));
@@ -84,8 +82,7 @@ test("a few extreme CSI scores while walking do not move the thresholds", () => 
 
 test("each threshold also separates by itself when the other signal already would", () => {
   const steps = {
-    empty: windows(30, i => 0.05 * (i % 3), i => 0.0024 + 0.00002 * i),
-    still: windows(30, i => 0.08 * (i % 4), i => 0.0025 + 0.00002 * i),
+    idle: windows(30, i => 0.08 * (i % 4), i => 0.0025 + 0.00002 * i),
     walk: windows(30, i => 0.6 + 0.15 * (i % 9), i => 0.0036 + 0.00004 * i),
   };
   for (const { rule } of core.suggest(steps).options) {
@@ -96,7 +93,7 @@ test("each threshold also separates by itself when the other signal already woul
 
 test("thresholds fit the settings form: 0.01 steps inside the accepted range", () => {
   const steps = {
-    empty: windows(30, () => 0, i => 0.00001 * (i % 3)), still: windows(30, () => 0, () => 0.00002),
+    idle: windows(30, () => 0, i => 0.00001 * (i % 3)),
     walk: windows(30, () => 0.0526, () => 0.00009),
   };
   for (const { rule } of core.suggest(steps).options) {

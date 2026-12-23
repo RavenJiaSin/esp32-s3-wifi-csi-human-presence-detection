@@ -67,7 +67,7 @@ button.plain { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px 
 .cal-step button { grid-column: 2; grid-row: 1 / span 2; min-width: 6em; justify-self: end; }
 .cal-step progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--ink); }
 #cal-plots { border-top: 1px solid var(--line); }
-.strip { height: 108px; }
+.strip { height: 76px; }
 .strip text { font-size: 13px; fill: var(--soft); }
 table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 16px; }
 th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -76,6 +76,23 @@ td small { display: block; color: var(--soft); font-size: 13px; }
 tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10px; font-weight: 600; }
 #cal-verdict { margin: 14px 0 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+#photo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+#photo-bar p { margin: 0; font-size: 15px; }
+#photo-count { color: var(--soft); margin-left: auto !important; }
+#photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; border: 0; margin-top: 14px; }
+#photos li { display: block; padding: 0; border: 0; }
+#photos button { display: block; width: 100%; padding: 0; background: none; color: inherit; text-align: left; font-weight: 400; }
+#photos img, #viewer img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); border-radius: 6px; }
+#photos time { display: block; font-size: 14px; color: var(--ink); margin-top: 6px; }
+#photos small { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--soft); }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
+#photos .empty { grid-column: 1 / -1; }
+#viewer { border: 0; border-radius: 10px; padding: 20px; width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); color: var(--ink); background: var(--paper); }
+#viewer::backdrop { background: rgb(28 42 51 / .7); }
+#viewer h2 { margin: 0 0 12px; }
+#viewer dl { margin-top: 14px; }
+a.button { font-weight: 600; padding: 10px 18px; border-radius: 6px; background: var(--ink); color: #fff; text-decoration: none; }
+button.danger { background: var(--walking); color: #fff; box-shadow: none; }
 #saved { font-size: 14px; color: var(--soft); min-height: 1.4em; margin: 0; }
 </style>
 </head>
@@ -104,26 +121,34 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10p
       <span><i style="background:var(--line)"></i>資料不足</span>
     </div>
   </section>
+  <section>
+    <h2>相片</h2>
+    <p class="hint" id="photo-hint"></p>
+    <div id="photo-bar">
+      <button type="button" id="shoot">拍照</button>
+      <p id="photo-note" role="status"></p>
+      <p id="photo-count" class="num"></p>
+    </div>
+    <ol id="photos" class="num"></ol>
+    <div class="actions">
+      <button type="button" id="photo-more" class="plain" hidden>顯示更早的相片</button>
+      <button type="button" id="photo-clear" class="plain" hidden>刪除全部</button>
+    </div>
+  </section>
   <section id="calibration">
     <h2 id="cal-title">校準</h2>
-    <p class="hint">換房間、路由器或板子位置後做一次，約 4 分鐘。每一步按下後有 15 秒準備，再錄 1 分鐘。過程中不要關閉或重新整理這個頁面。</p>
-    <div class="cal-step" data-step="empty">
-      <p><b>1. 空房</b> <small>按開始後離開房間，錄完再回來。</small></p>
+    <p class="hint">換房間、路由器或板子位置後做一次，約 3 分鐘。每一步按下後有 15 秒準備，再錄 1 分鐘。過程中不要關閉或重新整理這個頁面。</p>
+    <div class="cal-step" data-step="idle">
+      <p><b>1. 沒人走動</b> <small>按開始後離開房間，或留在原位不要走動。</small></p>
       <p class="num" data-status>還沒錄</p>
       <button type="button">開始</button>
-      <progress max="30" value="0" hidden aria-label="1. 空房錄製進度"></progress>
-    </div>
-    <div class="cal-step" data-step="still">
-      <p><b>2. 靜坐</b> <small>坐在平常的位置，可以打字，不要起身。</small></p>
-      <p class="num" data-status>還沒錄</p>
-      <button type="button">開始</button>
-      <progress max="30" value="0" hidden aria-label="2. 靜坐錄製進度"></progress>
+      <progress max="30" value="0" hidden aria-label="1. 沒人走動錄製進度"></progress>
     </div>
     <div class="cal-step" data-step="walk">
-      <p><b>3. 走動</b> <small>在房間裡來回走，不要停下。</small></p>
+      <p><b>2. 有人走動</b> <small>在房間裡來回走，不要停下。</small></p>
       <p class="num" data-status>還沒錄</p>
       <button type="button">開始</button>
-      <progress max="30" value="0" hidden aria-label="3. 走動錄製進度"></progress>
+      <progress max="30" value="0" hidden aria-label="2. 有人走動錄製進度"></progress>
     </div>
     <div id="cal-plots" hidden>
       <div class="chart-head"><b>RSSI 變化（dB）</b><span id="cal-rssi-cut" class="num"></span></div>
@@ -185,6 +210,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10p
             <small id="quiet-hint">連續幾個 2 秒視窗未達門檻，才算停止走動。</small>
           </label>
           <label class="check"><input type="checkbox" name="trigger">走動時開啟觸發輸出</label>
+          <label class="check"><input type="checkbox" name="auto_photo">走動時自動拍照</label>
           <label class="check"><input type="checkbox" name="usb_csi">從 USB 輸出原始 CSI（錄製時需要）</label>
           <button type="submit">儲存設定</button>
           <p id="saved" role="status"></p>
@@ -193,9 +219,22 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10p
     </div>
   </div>
 </main>
+<dialog id="viewer" aria-labelledby="viewer-title">
+  <h2 id="viewer-title" class="num"></h2>
+  <img id="viewer-image" alt="">
+  <dl id="viewer-info" class="num"></dl>
+  <p id="viewer-note" role="status"></p>
+  <div class="actions">
+    <button type="button" id="viewer-newer" class="plain">較新一張</button>
+    <button type="button" id="viewer-older" class="plain">較舊一張</button>
+    <a class="button" id="viewer-save">下載</a>
+    <button type="button" id="viewer-delete" class="plain">刪除</button>
+    <button type="button" id="viewer-close" class="plain">關閉</button>
+  </div>
+</dialog>
 <script id="calibration-core">
 /* Calibration arithmetic, free of the page so host_test/test_calibration.mjs can run it.
- * A window is {score, csi} as in /api/status; steps are {empty, still, walk} lists of windows. */
+ * A window is {score, csi} as in /api/status; steps are {idle, walk} lists of windows. */
 const CAL = {
   windows: 30, min_complete: 20, lead_s: 15, window_s: 2,
   max_error: 0.2,             // worse than this and no threshold is offered
@@ -210,10 +249,9 @@ function decide(rule, win) {
 /* error is the mean of the missed share and the false alarm share. */
 function tally(rule, steps) {
   const hits = list => list.filter(win => decide(rule, win)).length;
-  const alarms = { empty: hits(steps.empty), still: hits(steps.still) };
-  const quiet = steps.empty.length + steps.still.length;
+  const alarms = hits(steps.idle), idle = steps.idle.length;
   const walk = steps.walk.length, missed = walk - hits(steps.walk);
-  return { missed, walk, alarms, quiet, error: (missed / walk + (alarms.empty + alarms.still) / quiet) / 2 };
+  return { missed, walk, alarms, idle, error: (missed / walk + alarms / idle) / 2 };
 }
 
 /* Cuts halfway between neighbouring scores, in the 0.01 steps of the settings form. */
@@ -230,20 +268,19 @@ function median(values) {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-/* The typical step from still to walking puts both signals on one scale. Medians keep a few
+/* The typical step from idle to walking puts both signals on one scale. Medians keep a few
  * extreme scores, such as a router switching antennas, from setting it. */
 function scale(steps, value) {
-  return Math.abs(median(steps.walk.map(value)) - median([...steps.empty, ...steps.still].map(value))) || 1;
+  return Math.abs(median(steps.walk.map(value)) - median(steps.idle.map(value))) || 1;
 }
 
 /* How well one signal separates with its own cut: its error alone, and the distance to the
  * nearest window that it judges correctly. */
 function judgeCut(steps, value, cut, unit) {
-  const quiet = [...steps.empty, ...steps.still];
-  const wrong = quiet.filter(w => value(w) >= cut).length / quiet.length
+  const wrong = steps.idle.filter(w => value(w) >= cut).length / steps.idle.length
     + steps.walk.filter(w => value(w) < cut).length / steps.walk.length;
   let gap = Infinity;
-  for (const w of quiet) if (value(w) < cut) gap = Math.min(gap, cut - value(w));
+  for (const w of steps.idle) if (value(w) < cut) gap = Math.min(gap, cut - value(w));
   for (const w of steps.walk) if (value(w) >= cut) gap = Math.min(gap, value(w) - cut);
   return { cut, wrong, gap: gap / unit };
 }
@@ -252,7 +289,7 @@ function judgeCut(steps, value, cut, unit) {
  * signal can hide a useless cut of the other, so the cuts must then separate well on their
  * own, and last lie far from the nearest windows so that small changes do not flip them. */
 function suggest(steps) {
-  const all = [...steps.empty, ...steps.still, ...steps.walk];
+  const all = [...steps.idle, ...steps.walk];
   const score = w => w.score, csi = w => w.csi;
   const scoreScale = scale(steps, score), csiScale = scale(steps, csi);
   const scoreCuts = cuts(all.map(score), 1, 0.05, 5).map(cut => judgeCut(steps, score, cut, scoreScale));
@@ -472,6 +509,7 @@ function fillForm(settings) {
   form.quiet.value = settings.quiet_windows;
   form.trigger.checked = settings.trigger_enabled;
   form.usb_csi.checked = settings.usb_csi;
+  form.auto_photo.checked = settings.auto_photo;
   quietHint();
 }
 
@@ -480,14 +518,28 @@ function quietHint() {
   $("quiet-hint").textContent = `連續 ${n} 個 2 秒視窗（${n * 2} 秒）未達門檻，才算停止走動。`;
 }
 
+/* Without internet access the board cannot learn the time by itself, so hand it this device's. */
+let clockOffered = false;
+async function offerTime() {
+  clockOffered = true;
+  try {
+    await post("/api/time", { time: Math.round(Date.now() / 1000) });
+  } catch {
+    clockOffered = false;
+  }
+}
+
 function render(d) {
   latest = d;
+  if (d.time) clockOffered = false;  // offer again after a restart
+  else if (!clockOffered) offerTime();
   $("offline").style.display = "none";
   renderState(d);
   renderChart(d);
   renderEvents(d);
   renderStats(d);
   updateCalibration(d);
+  updatePhotos(d);
   if (!formLoaded) { fillForm(d.settings); formLoaded = true; }
 }
 
@@ -502,16 +554,270 @@ async function poll() {
   setTimeout(poll, 1000);
 }
 
-async function postSettings(fields) {
-  const r = await fetch("/api/settings", { method: "POST", body: new URLSearchParams(fields) });
+async function post(path, fields) {
+  const r = await fetch(path, { method: "POST", body: new URLSearchParams(fields) });
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
+const postSettings = fields => post("/api/settings", fields);
+
+/* ---- photos ---- */
+
+const REASONS = { manual: "手動拍照", walk: "走動自動拍" };
+const PHOTO_ERRORS = {
+  "no camera": "讀不到相機，請檢查接線後再試。", "camera timeout": "相機沒有傳回畫面，請檢查接線後再試。",
+  "cannot save photo": "照片沒有存成功，請再試一次。", "cannot delete photo": "沒有刪除成功，請再試一次。",
+};
+// list: newest first; key: what the board held when the list was last read
+const gallery = { list: [], more: false, key: null, count: 0, loading: false, shown: null };
+const tiles = new Map();  // seq -> li, kept so that known photos do not load again
+
+const photoError = e => PHOTO_ERRORS[e.message] || "連不到板子，請再試一次。";
+// The start-up time keeps a reused number after a full flash erase from showing a cached photo.
+const photoUrl = p => `/photo?seq=${p.seq}&t=${Math.round(p.uptime_s)}`;
+const galleryKey = photos => `${photos.count}:${photos.latest}:${!!latest.time}`;
+
+function photoTime(p) {
+  if (!p.time) return `開機後 ${duration(p.uptime_s)}`;
+  return new Date(p.time * 1000).toLocaleString("zh-TW",
+    { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+function photoFile(p) {
+  if (!p.time) return `photo-${p.seq}.jpg`;
+  const t = new Date(p.time * 1000), two = n => String(n).padStart(2, "0");
+  return `photo-${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}-`
+    + `${two(t.getHours())}${two(t.getMinutes())}${two(t.getSeconds())}-${p.seq}.jpg`;
+}
+
+function stateDot(state) {
+  const dot = document.createElement("i");
+  dot.className = "dot";
+  dot.style.background = `var(${(STATES[state] || STATES.waiting)[1]})`;
+  return dot;
+}
+
+const stateName = state => (STATES[state] || ["未知狀態"])[0];
+
+/* Loads thumbnails one after another: a burst of downloads would strain the board's memory
+ * and disturb the Wi-Fi signal that it is measuring. */
+const imageQueue = [];
+let imageLoading = false;
+
+function queueImage(img, url) {
+  imageQueue.push([img, url]);
+  if (!imageLoading) nextImage();
+}
+
+function nextImage() {
+  const next = imageQueue.shift();
+  imageLoading = !!next;
+  if (!next) return;
+  const [img, url] = next;
+  img.onload = img.onerror = nextImage;
+  img.src = url;
+}
+
+function photoTile(p) {
+  if (tiles.has(p.seq)) {
+    const known = tiles.get(p.seq);
+    known.querySelector("time").textContent = photoTime(p);  // known only once the board's clock is set
+    return known;
+  }
+  const li = document.createElement("li"), button = document.createElement("button");
+  const img = document.createElement("img"), time = document.createElement("time"), small = document.createElement("small");
+  queueImage(img, photoUrl(p));
+  img.alt = "";
+  time.textContent = photoTime(p);
+  small.append(stateDot(p.state), `${stateName(p.state)}，${p.reason === "walk" ? "自動" : "手動"}`);
+  button.type = "button";
+  button.append(img, time, small);
+  button.addEventListener("click", () => showPhoto(p.seq));
+  li.append(button);
+  tiles.set(p.seq, li);
+  return li;
+}
+
+function renderPhotos() {
+  const items = gallery.list.map(photoTile);
+  const known = new Set(gallery.list.map(p => p.seq));
+  for (const seq of tiles.keys()) if (!known.has(seq)) tiles.delete(seq);
+  if (!items.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = gallery.key === null ? "正在讀取相片。" : "還沒有相片。按「拍照」試拍一張。";
+    items.push(li);
+  }
+  $("photos").replaceChildren(...items);
+  $("photo-more").hidden = !gallery.more;
+  $("photo-clear").hidden = !gallery.list.length;
+}
+
+/* Reads the newest page again, or with before the page after it, and keeps the rest of the list. */
+async function loadPhotos(before) {
+  if (gallery.loading) return;
+  gallery.loading = true;
+  const { count, latest: newest } = latest.photos, key = galleryKey(latest.photos);
+  try {
+    const r = await fetch(`/api/photos${before ? `?before=${before}` : ""}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const page = await r.json(), end = page.photos.length ? page.photos[page.photos.length - 1].seq : 0;
+    if (before) {
+      gallery.list = [...gallery.list.filter(p => p.seq >= before), ...page.photos];
+      gallery.more = page.more;
+    } else {
+      // Keep what was loaded below this page only if it joins up and nothing was deleted elsewhere.
+      const joined = page.more && count >= gallery.count && gallery.list.some(p => p.seq === end);
+      const older = joined ? gallery.list.filter(p => p.seq < end && p.seq > newest - page.capacity) : [];
+      gallery.list = [...page.photos, ...older];
+      if (!older.length) gallery.more = page.more;
+      gallery.key = key;
+      gallery.count = count;
+    }
+    renderPhotos();
+    if (gallery.shown) renderViewer();
+  } catch {
+    if (before) $("photo-note").textContent = "讀不到更早的相片，請再試一次。";
+  } finally {
+    gallery.loading = false;
+  }
+}
+
+function updatePhotos(d) {
+  const { camera, count, capacity } = d.photos;
+  setText("photo-count", `已存 ${count}／${capacity} 張`);
+  setText("photo-hint", `${d.settings.auto_photo
+    ? "開始走動時自動拍一張，持續走動每 10 秒再拍一張，每次最多 5 張。" : "走動時自動拍照已關閉。"}`
+    + `存在板子裡，斷電後還在，存滿會覆蓋最舊的。${camera ? "" : "目前讀不到相機，按「拍照」會再試一次。"}`);
+  if (gallery.key !== galleryKey(d.photos)) loadPhotos();
+}
+
+function row(list, name, text) {
+  const dt = document.createElement("dt"), dd = document.createElement("dd");
+  dt.textContent = name;
+  dd.append(...[text].flat());
+  list.push(dt, dd);
+}
+
+function renderViewer() {
+  const at = gallery.list.findIndex(p => p.seq === gallery.shown), p = gallery.list[at];
+  if (!p) { $("viewer").close(); return; }
+  const rows = [], reached = over => over ? "達門檻" : "未達門檻";
+  setText("viewer-title", photoTime(p));
+  if ($("viewer-image").getAttribute("src") !== photoUrl(p)) $("viewer-image").src = photoUrl(p);
+  $("viewer-image").alt = `${photoTime(p)}的相片`;
+  row(rows, "當下狀態", [stateDot(p.state), ` ${stateName(p.state)}`]);
+  row(rows, "拍攝方式", REASONS[p.reason] || p.reason);
+  if (p.score === null) row(rows, "當時分數", "資料不足");
+  else {
+    row(rows, "RSSI 變化", `${p.score.toFixed(3)} dB，${reached(p.score >= p.threshold_db)}（${p.threshold_db}）`);
+    row(rows, "CSI 變化", `${csiUnits(p.csi).toFixed(2)}，${p.mode === "rssi" ? "不參與判定"
+      : `${reached(p.csi >= p.csi_threshold)}（${+csiUnits(p.csi_threshold).toFixed(3)}）`}`);
+    row(rows, "那 2 秒判定", p.walking ? "走動"
+      : p.state === "walking" ? "未走動，但還沒連續到算停止" : "未走動");
+  }
+  row(rows, "判定方式", MODE_NAMES[p.mode] || p.mode);
+  row(rows, "Wi-Fi 訊號", p.packets_per_s ? `${p.rssi} dBm，每秒 ${p.packets_per_s} 個封包` : "沒有封包");
+  if (!p.time) row(rows, "時間", "拍照時板子還沒校時，只知道開機後多久");
+  row(rows, "檔案", `${p.width}×${p.height}，${Math.max(1, Math.round(p.bytes / 1024))} KB`);
+  $("viewer-info").replaceChildren(...rows);
+  $("viewer-save").href = photoUrl(p);
+  $("viewer-save").download = photoFile(p);
+  $("viewer-newer").disabled = at === 0;
+  $("viewer-older").disabled = at === gallery.list.length - 1 && !gallery.more;
+}
+
+function showPhoto(seq) {
+  gallery.shown = seq;
+  disarm($("viewer-delete"));
+  setText("viewer-note", "");
+  renderViewer();
+  if (!$("viewer").open) $("viewer").showModal();
+}
+
+async function stepPhoto(by) {
+  let at = gallery.list.findIndex(p => p.seq === gallery.shown) + by;
+  if (at === gallery.list.length && gallery.more) await loadPhotos(gallery.list[at - 1].seq);
+  if (gallery.list[at]) showPhoto(gallery.list[at].seq);
+}
+
+/* Deleting takes a second press on the same button within 4 seconds. */
+function disarm(button) {
+  clearTimeout(button.timer);
+  button.textContent = button.dataset.label;
+  button.className = "plain";
+}
+
+function twoPress(button, action) {
+  button.dataset.label = button.textContent;
+  button.addEventListener("click", async () => {
+    if (button.className !== "danger") {
+      button.className = "danger";
+      button.textContent = "再按一次確認刪除";
+      button.timer = setTimeout(disarm, 4000, button);
+      return;
+    }
+    disarm(button);
+    button.disabled = true;
+    await action();
+    button.disabled = false;
+  });
+}
+
+twoPress($("viewer-delete"), async () => {
+  const seq = gallery.shown, at = gallery.list.findIndex(p => p.seq === seq);
+  try {
+    await post("/api/photos/delete", { seq });
+  } catch (e) {
+    setText("viewer-note", photoError(e));
+    return;
+  }
+  gallery.list.splice(at, 1);
+  gallery.count--;
+  gallery.key = galleryKey({ count: gallery.count, latest: gallery.list.length ? gallery.list[0].seq : 0 });
+  renderPhotos();
+  const next = gallery.list[at] || gallery.list[at - 1];
+  if (next) showPhoto(next.seq); else $("viewer").close();
+});
+twoPress($("photo-clear"), async () => {
+  try {
+    await post("/api/photos/delete", { all: 1 });
+    Object.assign(gallery, { list: [], more: false });
+    renderPhotos();
+    setText("photo-note", "已刪除全部相片。");
+  } catch (e) {
+    setText("photo-note", photoError(e));
+  }
+});
+$("shoot").addEventListener("click", async () => {
+  $("shoot").disabled = true;
+  setText("photo-note", "拍照中");
+  try {
+    const p = await post("/api/photos/take", {});
+    gallery.list = [p, ...gallery.list.filter(x => x.seq !== p.seq)];
+    renderPhotos();
+    setText("photo-note", `已拍照並存好，${photoTime(p)}。`);
+  } catch (e) {
+    setText("photo-note", photoError(e));
+  } finally {
+    $("shoot").disabled = false;
+  }
+});
+$("photo-more").addEventListener("click", () => loadPhotos(gallery.list[gallery.list.length - 1].seq));
+$("viewer-newer").addEventListener("click", () => stepPhoto(-1));
+$("viewer-older").addEventListener("click", () => stepPhoto(1));
+$("viewer-close").addEventListener("click", () => $("viewer").close());
+$("viewer").addEventListener("close", () => { gallery.shown = null; });
+$("viewer").addEventListener("click", ev => { if (ev.target === $("viewer")) $("viewer").close(); });
+$("viewer").addEventListener("keydown", ev => {
+  if (ev.key === "ArrowLeft" && !$("viewer-newer").disabled) stepPhoto(-1);
+  if (ev.key === "ArrowRight" && !$("viewer-older").disabled) stepPhoto(1);
+});
 
 /* ---- calibration ---- */
 
-const STEPS = ["empty", "still", "walk"];
-const STEP_NAMES = { empty: "空房", still: "靜坐", walk: "走動" };
+const STEPS = ["idle", "walk"];
+const STEP_NAMES = { idle: "沒人走動", walk: "有人走動" };
 const MODE_NAMES = { both: "RSSI 和 CSI 都達門檻", either: "RSSI 或 CSI 達門檻", rssi: "只看 RSSI" };
 const STEP_FAILURES = {
   restarted: () => "板子重開機了，請重錄這一步。",
@@ -527,7 +833,7 @@ function thresholdText(rule) {
 }
 
 function countText(c) {
-  return `漏掉 ${c.missed}/${c.walk} 個走動視窗，誤報 ${c.alarms.empty + c.alarms.still}/${c.quiet} 個`;
+  return `漏掉 ${c.missed}/${c.walk} 個走動視窗，誤報 ${c.alarms}/${c.idle} 個`;
 }
 
 function resetCalibration(verify) {
@@ -570,7 +876,7 @@ function updateCalibration(d) {
 }
 
 function drawStrip(svg, value, cut) {
-  const left = 48, w = svg.clientWidth - left - 12, row = svg.clientHeight / STEPS.length;
+  const left = 82, w = svg.clientWidth - left - 12, row = svg.clientHeight / STEPS.length;
   const lists = STEPS.map(name => cal.running && cal.running.name === name
     ? completeWindows(cal.running.step) : cal.recorded[name] || []);
   const top = Math.min(Math.max(cut * 1.5, ...lists.flat().map(value)), cut * TOP);
@@ -593,7 +899,7 @@ function resultRow(label, rule, counts, best) {
   if (best) tr.className = "best";
   for (const [text, detail] of [
     [label, thresholdText(rule)], [`${counts.missed}/${counts.walk}`, ""],
-    [`${counts.alarms.empty + counts.alarms.still}/${counts.quiet}`, `空房 ${counts.alarms.empty}、靜坐 ${counts.alarms.still}`],
+    [`${counts.alarms}/${counts.idle}`, ""],
   ]) {
     const td = document.createElement("td"), small = document.createElement("small");
     small.textContent = detail;
@@ -725,6 +1031,7 @@ form.addEventListener("submit", async ev => {
     mode: form.mode.value, threshold: form.threshold.value,
     csi_threshold: form.csi_threshold.value / 1000, quiet: form.quiet.value,
     trigger: form.trigger.checked ? 1 : 0, usb_csi: form.usb_csi.checked ? 1 : 0,
+    auto_photo: form.auto_photo.checked ? 1 : 0,
   };
   try {
     const d = await postSettings(fields);

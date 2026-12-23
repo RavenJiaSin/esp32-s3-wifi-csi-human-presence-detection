@@ -1,7 +1,6 @@
 #include "monitor.h"
 
 #include <inttypes.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
@@ -16,8 +15,10 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "json.h"
 #include "lwip/ip_addr.h"
 #include "outputs.h"
+#include "photos.h"
 #include "ping/ping_sock.h"
 #include "rom/ets_sys.h"
 #include "sdkconfig.h"
@@ -69,6 +70,7 @@ static int64_t s_last_packet_uptime_us = -1;
 static int64_t s_last_device_us;
 static int s_last_rssi;
 static int s_packets_per_s;
+static photo_plan_t s_photo_plan;
 
 /* ---- CSI from the Wi-Fi task ---- */
 
@@ -118,13 +120,33 @@ static void on_csi(void *ctx, wifi_csi_info_t *info)
     s_count++;
 }
 
-/* ---- detection task ---- */
+/* ---- clock ---- */
 
-static time_t wall_time(void)
+time_t monitor_wall_time(void)
 {
     time_t now = time(NULL);
     return now > VALID_EPOCH ? now : 0;
 }
+
+bool monitor_offer_time(time_t now)
+{
+    if (monitor_wall_time() || now <= VALID_EPOCH) {
+        return false;
+    }
+    struct timeval clock = {.tv_sec = now};
+    settimeofday(&clock, NULL);
+    ESP_LOGI(TAG, "clock set from a browser");
+    return true;
+}
+
+static void on_ntp(struct timeval *now)
+{
+    (void)now;
+    ESP_LOGI(TAG, "clock set from NTP");
+}
+
+/* ---- detection task ---- */
+
 
 static void on_event(void *ctx, const walk_event_t *event)
 {
@@ -133,7 +155,7 @@ static void on_event(void *ctx, const walk_event_t *event)
         .seq = ++s_event_seq,
         .type = event->type,
         .uptime_ms = esp_timer_get_time() / 1000,
-        .wall = wall_time(),
+        .wall = monitor_wall_time(),
         .device_us = event->time_us,
         .score_db = event->score_db,
         .csi_score = event->csi_score,
@@ -182,6 +204,9 @@ static void detection_task(void *arg)
             rate_start = now;
         }
         outputs_show(s_events.state, wifi_connected(), s_settings.trigger_enabled);
+        if (photo_plan_due(&s_photo_plan, s_events.state == WALK_STATE_WALKING && s_settings.auto_photo, now)) {
+            photos_request_walk();
+        }
         xSemaphoreGive(s_lock);
     }
 }
@@ -215,6 +240,27 @@ void monitor_get_settings(walk_settings_t *settings)
     xSemaphoreGive(s_lock);
 }
 
+void monitor_photo_info(photo_info_t *info)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    info->time = monitor_wall_time();
+    info->uptime_ms = esp_timer_get_time() / 1000;
+    info->state = (uint8_t)s_events.state;
+    info->mode = (uint8_t)s_settings.rule.mode;
+    info->threshold_db = (float)s_settings.rule.threshold_db;
+    info->csi_threshold = (float)s_settings.rule.csi_threshold;
+    info->rssi = (int8_t)s_last_rssi;
+    info->packets_per_s = (uint16_t)s_packets_per_s;
+    const walk_window_t *last = s_window_count ? &s_windows[(s_window_count - 1) % HISTORY_WINDOWS] : NULL;
+    info->has_window = last && last->complete;
+    if (info->has_window) {
+        info->score_db = (float)last->score_db;
+        info->csi_score = (float)last->csi_score;
+        info->walking = last->walking;
+    }
+    xSemaphoreGive(s_lock);
+}
+
 /* ---- network side ---- */
 
 static void enable_csi(void)
@@ -243,6 +289,9 @@ static void restart_ping(void)
     esp_ping_config_t config = ESP_PING_DEFAULT_CONFIG();
     config.count = 0;
     config.interval_ms = 1000 / PING_HZ;
+    /* The ping task sends nothing while it waits for a reply. The default of 1 s made every lost
+     * reply a 1 s hole in the CSI, enough to spoil a window. */
+    config.timeout_ms = 50;
     config.task_stack_size = 3072;
     config.data_size = 1;
     uint32_t gateway;
@@ -265,6 +314,7 @@ void monitor_on_got_ip(void)
         setenv("TZ", CONFIG_WALK_TIMEZONE, 1);
         tzset();
         esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+        sntp.sync_cb = on_ntp;
         esp_netif_sntp_init(&sntp);
     }
     restart_ping();
@@ -278,44 +328,6 @@ void monitor_on_got_ip(void)
 
 /* ---- status JSON ---- */
 
-typedef struct {
-    char *buffer;
-    size_t size;
-    size_t length;
-    bool overflow;
-} json_t;
-
-static void put(json_t *json, const char *format, ...)
-{
-    if (json->overflow) {
-        return;
-    }
-    va_list args;
-    va_start(args, format);
-    int n = vsnprintf(json->buffer + json->length, json->size - json->length, format, args);
-    va_end(args);
-    if (n < 0 || (size_t)n >= json->size - json->length) {
-        json->overflow = true;
-    } else {
-        json->length += (size_t)n;
-    }
-}
-
-static void put_string(json_t *json, const char *text)
-{
-    put(json, "\"");
-    for (const char *c = text; *c; c++) {
-        if (*c == '"' || *c == '\\') {
-            put(json, "\\%c", *c);
-        } else if ((unsigned char)*c < 0x20) {
-            put(json, "\\u%04x", *c);
-        } else {
-            put(json, "%c", *c);
-        }
-    }
-    put(json, "\"");
-}
-
 size_t monitor_status_json(char *buffer, size_t size)
 {
     json_t json = {.buffer = buffer, .size = size};
@@ -324,51 +336,56 @@ size_t monitor_status_json(char *buffer, size_t size)
     wifi_ap_record_t ap = {0};
     bool connected = wifi_connected() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
 
-    put(&json, "{\"wifi\":{\"connected\":%s,\"ip\":\"%s\",\"ssid\":", connected ? "true" : "false", ip);
-    put_string(&json, connected ? (const char *)ap.ssid : "");
-    put(&json, ",\"ap_rssi\":%d,\"channel\":%d},", connected ? ap.rssi : 0, connected ? ap.primary : 0);
-    put(&json, "\"hostname\":\"%s\",\"uptime_s\":%" PRId64 ",\"time\":%lld,",
-        CONFIG_WALK_HOSTNAME, esp_timer_get_time() / 1000000, (long long)wall_time());
+    json_put(&json, "{\"wifi\":{\"connected\":%s,\"ip\":\"%s\",\"ssid\":", connected ? "true" : "false", ip);
+    json_put_string(&json, connected ? (const char *)ap.ssid : "");
+    json_put(&json, ",\"ap_rssi\":%d,\"channel\":%d},", connected ? ap.rssi : 0, connected ? ap.primary : 0);
+    json_put(&json, "\"hostname\":\"%s\",\"uptime_s\":%" PRId64 ",\"time\":%lld,",
+        CONFIG_WALK_HOSTNAME, esp_timer_get_time() / 1000000, (long long)monitor_wall_time());
+    photos_summary_t photos;
+    photos_summary(&photos);
+    json_put(&json, "\"photos\":{\"camera\":%s,\"count\":%d,\"capacity\":%d,\"latest\":%" PRIu32 "},",
+        photos.camera ? "true" : "false", photos.count, photos.capacity, photos.latest);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    put(&json, "\"state\":\"%s\",\"trigger\":{\"active\":%s,\"gpio\":%d},",
+    json_put(&json, "\"state\":\"%s\",\"trigger\":{\"active\":%s,\"gpio\":%d},",
         walk_state_name(s_events.state), outputs_trigger_active() ? "true" : "false",
         CONFIG_WALK_TRIGGER_GPIO);
-    put(&json, "\"settings\":{\"mode\":\"%s\",\"threshold_db\":%.6g,\"csi_threshold\":%.6g,"
-        "\"quiet_windows\":%d,\"trigger_enabled\":%s,\"usb_csi\":%s},",
+    json_put(&json, "\"settings\":{\"mode\":\"%s\",\"threshold_db\":%.6g,\"csi_threshold\":%.6g,"
+        "\"quiet_windows\":%d,\"trigger_enabled\":%s,\"usb_csi\":%s,\"auto_photo\":%s},",
         walk_mode_name(s_settings.rule.mode), s_settings.rule.threshold_db,
         s_settings.rule.csi_threshold, s_settings.quiet_windows,
-        s_settings.trigger_enabled ? "true" : "false", s_settings.usb_csi ? "true" : "false");
+        s_settings.trigger_enabled ? "true" : "false", s_settings.usb_csi ? "true" : "false",
+        s_settings.auto_photo ? "true" : "false");
     const walk_format_t *f = &s_detector.format;
-    put(&json, "\"sensing\":{\"packets_per_s\":%d,\"last_rssi\":%d,\"dropped\":%" PRIu32 ","
+    json_put(&json, "\"sensing\":{\"packets_per_s\":%d,\"last_rssi\":%d,\"dropped\":%" PRIu32 ","
         "\"device_s\":%.3f,\"format_locked\":%s,\"format\":[%d,%d,%d,%d,%d]},",
         s_packets_per_s, s_last_rssi, s_dropped, s_last_device_us / 1e6,
         s_detector.locked ? "true" : "false",
         f->channel, f->secondary_channel, f->sig_mode, f->bandwidth, f->len);
 
-    put(&json, "\"windows\":[");
+    json_put(&json, "\"windows\":[");
     int first = s_window_count > HISTORY_WINDOWS ? s_window_count - HISTORY_WINDOWS : 0;
     for (int i = first; i < s_window_count; i++) {
         const walk_window_t *w = &s_windows[i % HISTORY_WINDOWS];
-        put(&json, "%s{\"t\":%.1f,\"bins\":%d,", i > first ? "," : "", w->start_us / 1e6, w->filled_bins);
+        json_put(&json, "%s{\"t\":%.1f,\"bins\":%d,", i > first ? "," : "", w->start_us / 1e6, w->filled_bins);
         if (w->complete) {
-            put(&json, "\"score\":%.4f,\"csi\":%.6f,\"walking\":%s}", w->score_db, w->csi_score,
+            json_put(&json, "\"score\":%.4f,\"csi\":%.6f,\"walking\":%s}", w->score_db, w->csi_score,
                 w->walking ? "true" : "false");
         } else {
-            put(&json, "\"score\":null,\"csi\":null,\"walking\":null}");
+            json_put(&json, "\"score\":null,\"csi\":null,\"walking\":null}");
         }
     }
-    put(&json, "],\"events\":[");
+    json_put(&json, "],\"events\":[");
     int oldest = s_event_count > HISTORY_EVENTS ? s_event_count - HISTORY_EVENTS : 0;
     for (int i = s_event_count - 1; i >= oldest; i--) {
         const event_record_t *e = &s_event_log[i % HISTORY_EVENTS];
-        put(&json, "%s{\"seq\":%" PRIu32 ",\"type\":\"%s\",\"uptime_s\":%.1f,\"time\":%lld,"
+        json_put(&json, "%s{\"seq\":%" PRIu32 ",\"type\":\"%s\",\"uptime_s\":%.1f,\"time\":%lld,"
             "\"device_s\":%.1f,\"score\":%.4f,\"csi\":%.6f,\"duration_s\":%.1f}",
             i < s_event_count - 1 ? "," : "", e->seq, walk_event_name(e->type), e->uptime_ms / 1e3,
             (long long)e->wall, e->device_us / 1e6, e->score_db, e->csi_score,
             e->duration_us / 1e6);
     }
-    put(&json, "]}");
+    json_put(&json, "]}");
     xSemaphoreGive(s_lock);
     return json.overflow ? 0 : json.length;
 }

@@ -16,6 +16,7 @@ void settings_defaults(walk_settings_t *settings)
     settings->quiet_windows = WALK_DEFAULT_QUIET_WINDOWS;
     settings->trigger_enabled = true;
     settings->usb_csi = true;
+    settings->auto_photo = true;
 }
 
 bool settings_valid(const walk_settings_t *settings)
@@ -42,7 +43,7 @@ void settings_load(walk_settings_t *settings)
     walk_settings_t saved = *settings;
     uint32_t threshold_udb;  /* micro-dB, so the value survives exactly */
     uint32_t csi_threshold_e6;
-    uint8_t mode, quiet, trigger, usb;
+    uint8_t mode, quiet, trigger, usb, photo;
     if (nvs_get_u32(nvs, "threshold_udb", &threshold_udb) == ESP_OK) {
         saved.rule.threshold_db = threshold_udb / 1e6;
     }
@@ -60,6 +61,9 @@ void settings_load(walk_settings_t *settings)
     }
     if (nvs_get_u8(nvs, "usb_csi", &usb) == ESP_OK) {
         saved.usb_csi = usb != 0;
+    }
+    if (nvs_get_u8(nvs, "auto_photo", &photo) == ESP_OK) {
+        saved.auto_photo = photo != 0;
     }
     nvs_close(nvs);
     if (settings_valid(&saved)) {
@@ -92,6 +96,9 @@ esp_err_t settings_save(const walk_settings_t *settings)
     }
     if (err == ESP_OK) {
         err = nvs_set_u8(nvs, "usb_csi", settings->usb_csi);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(nvs, "auto_photo", settings->auto_photo);
     }
     if (err == ESP_OK) {
         err = nvs_commit(nvs);

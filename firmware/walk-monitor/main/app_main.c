@@ -2,7 +2,7 @@
  *
  * Joins the configured 2.4 GHz network, pings the gateway at 100 Hz for Router
  * CSI, judges walking on the board with walk_core, drives the trigger output
- * and LED, and serves a monitoring page at http://<hostname>.local/. */
+ * and LED, takes photos into flash, and serves a monitoring page at http://<hostname>.local/. */
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -10,6 +10,7 @@
 #include "monitor.h"
 #include "nvs_flash.h"
 #include "outputs.h"
+#include "photos.h"
 #include "sdkconfig.h"
 #include "settings.h"
 #include "web.h"
@@ -48,6 +49,7 @@ void app_main(void)
              settings.trigger_enabled ? "on" : "off");
 
     outputs_init();
+    photos_start();  /* before Wi-Fi, while a large enough block for the frame is free */
     monitor_start(&settings);
     wifi_start(monitor_on_got_ip);
     start_mdns();

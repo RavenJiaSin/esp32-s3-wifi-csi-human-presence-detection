@@ -1,7 +1,10 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <time.h>
 
+#include "photo_store.h"
 #include "settings.h"
 
 /* Router CSI sensing and walk detection on the board.
@@ -15,5 +18,11 @@ void monitor_start(const walk_settings_t *settings);
 void monitor_on_got_ip(void);
 void monitor_apply_settings(const walk_settings_t *settings);
 void monitor_get_settings(walk_settings_t *settings);
+/* Unix time, or 0 while the clock is not set. */
+time_t monitor_wall_time(void);
+/* Sets the clock from a browser when NTP has not; later NTP answers still correct it. */
+bool monitor_offer_time(time_t now);
+/* Fills in the time, state, latest window and thresholds; leaves the other fields alone. */
+void monitor_photo_info(photo_info_t *info);
 /* Writes the current status as JSON; returns its length, or 0 if it did not fit. */
 size_t monitor_status_json(char *buffer, size_t size);

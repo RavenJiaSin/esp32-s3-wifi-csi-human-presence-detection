@@ -19,7 +19,9 @@ class SyncMonitorSourcesTest(unittest.TestCase):
 
             self.assertTrue((project / "main" / "app_main.c").is_file())
             self.assertTrue((project / "components" / "walk_core" / "walk_core.c").is_file())
+            self.assertTrue((project / "components" / "photo_store" / "photo_store.c").is_file())
             self.assertTrue((project / "sdkconfig.defaults").is_file())
+            self.assertTrue((project / "partitions.csv").is_file())
             self.assertFalse((project / "main" / "old.c").exists())
             self.assertTrue((project / "build" / "keep.o").is_file())
             self.assertFalse((project / "host_test").exists())

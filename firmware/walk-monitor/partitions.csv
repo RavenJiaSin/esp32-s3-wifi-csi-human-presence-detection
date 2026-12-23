@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,   Size
+# nvs keeps the offset of the stock table, so saved settings survive the update.
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x180000
+photos,   data, 0x40,    0x190000, 0x670000
