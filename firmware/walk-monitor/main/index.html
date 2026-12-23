@@ -58,6 +58,24 @@ select { width: 100%; max-width: 22em; }
 button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; justify-self: start; }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 3px solid #3A7BD5; outline-offset: 2px; }
+button.plain { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+[hidden] { display: none !important; }
+.cal-step { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.cal-step b { font-weight: 600; }
+.cal-step small { color: var(--soft); font-size: 14px; }
+.cal-step p { margin: 0; grid-column: 1; }
+.cal-step button { grid-column: 2; grid-row: 1 / span 2; min-width: 6em; justify-self: end; }
+.cal-step progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--ink); }
+#cal-plots { border-top: 1px solid var(--line); }
+.strip { height: 108px; }
+.strip text { font-size: 13px; fill: var(--soft); }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 16px; }
+th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 14px; }
+td small { display: block; color: var(--soft); font-size: 13px; }
+tr.best td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 10px; font-weight: 600; }
+#cal-verdict { margin: 14px 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 #saved { font-size: 14px; color: var(--soft); min-height: 1.4em; margin: 0; }
 </style>
 </head>
@@ -84,6 +102,46 @@ button:disabled { opacity: .5; cursor: default; }
       <span><i style="background:var(--walking)"></i>走動</span>
       <span><i style="background:var(--idle)"></i>未走動</span>
       <span><i style="background:var(--line)"></i>資料不足</span>
+    </div>
+  </section>
+  <section id="calibration">
+    <h2 id="cal-title">校準</h2>
+    <p class="hint">換房間、路由器或板子位置後做一次，約 4 分鐘。每一步按下後有 15 秒準備，再錄 1 分鐘。過程中不要關閉或重新整理這個頁面。</p>
+    <div class="cal-step" data-step="empty">
+      <p><b>1. 空房</b> <small>按開始後離開房間，錄完再回來。</small></p>
+      <p class="num" data-status>還沒錄</p>
+      <button type="button">開始</button>
+      <progress max="30" value="0" hidden aria-label="1. 空房錄製進度"></progress>
+    </div>
+    <div class="cal-step" data-step="still">
+      <p><b>2. 靜坐</b> <small>坐在平常的位置，可以打字，不要起身。</small></p>
+      <p class="num" data-status>還沒錄</p>
+      <button type="button">開始</button>
+      <progress max="30" value="0" hidden aria-label="2. 靜坐錄製進度"></progress>
+    </div>
+    <div class="cal-step" data-step="walk">
+      <p><b>3. 走動</b> <small>在房間裡來回走，不要停下。</small></p>
+      <p class="num" data-status>還沒錄</p>
+      <button type="button">開始</button>
+      <progress max="30" value="0" hidden aria-label="3. 走動錄製進度"></progress>
+    </div>
+    <div id="cal-plots" hidden>
+      <div class="chart-head"><b>RSSI 變化（dB）</b><span id="cal-rssi-cut" class="num"></span></div>
+      <svg id="cal-rssi" class="chart strip" role="img" aria-label="各步驟的 RSSI 分數分布"></svg>
+      <div class="chart-head"><b>CSI 變化（×10⁻³）</b><span id="cal-csi-cut" class="num"></span></div>
+      <svg id="cal-csi" class="chart strip" role="img" aria-label="各步驟的 CSI 分數分布"></svg>
+      <p class="hint" style="margin-top:8px">每個點是一個 2 秒視窗，越右邊變化越大。綠點都在虛線左邊、紅點都在右邊，就代表分得開。超過門檻 5 倍的點畫在最右邊。</p>
+    </div>
+    <table id="cal-table" class="num" hidden>
+      <thead><tr><th>判定方式</th><th>漏掉走動</th><th>誤報</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="cal-verdict" role="status"></p>
+    <div class="actions">
+      <button type="button" id="cal-apply" hidden>套用建議</button>
+      <button type="button" id="cal-undo" class="plain" hidden>改回原本門檻</button>
+      <button type="button" id="cal-verify" class="plain">驗證目前設定</button>
+      <button type="button" id="cal-restart" class="plain" hidden>重新校準</button>
     </div>
   </section>
   <div class="cols">
@@ -120,7 +178,7 @@ button:disabled { opacity: .5; cursor: default; }
           </label>
           <label>CSI 門檻（×10⁻³）
             <input type="number" name="csi_threshold" min="0.1" max="100" step="0.01" required>
-            <small>預設 3.2 是暫定值，尚未用錄製資料校準。</small>
+            <small>預設 3.2 是暫定值，請用上方的校準找出適合這個場地的值。</small>
           </label>
           <label>停止判定
             <input type="number" name="quiet" min="1" max="30" step="1" required>
@@ -135,6 +193,116 @@ button:disabled { opacity: .5; cursor: default; }
     </div>
   </div>
 </main>
+<script id="calibration-core">
+/* Calibration arithmetic, free of the page so host_test/test_calibration.mjs can run it.
+ * A window is {score, csi} as in /api/status; steps are {empty, still, walk} lists of windows. */
+const CAL = {
+  windows: 30, min_complete: 20, lead_s: 15, window_s: 2,
+  max_error: 0.2,             // worse than this and no threshold is offered
+  modes: ["both", "rssi", "either"],  // order of preference when equally good
+};
+
+function decide(rule, win) {
+  const rssi = win.score >= rule.threshold_db, csi = win.csi >= rule.csi_threshold;
+  return rule.mode === "both" ? rssi && csi : rule.mode === "either" ? rssi || csi : rssi;
+}
+
+/* error is the mean of the missed share and the false alarm share. */
+function tally(rule, steps) {
+  const hits = list => list.filter(win => decide(rule, win)).length;
+  const alarms = { empty: hits(steps.empty), still: hits(steps.still) };
+  const quiet = steps.empty.length + steps.still.length;
+  const walk = steps.walk.length, missed = walk - hits(steps.walk);
+  return { missed, walk, alarms, quiet, error: (missed / walk + (alarms.empty + alarms.still) / quiet) / 2 };
+}
+
+/* Cuts halfway between neighbouring scores, in the 0.01 steps of the settings form. */
+function cuts(values, unit, low, high) {
+  const sorted = [...new Set(values)].sort((a, b) => a - b);
+  const round = v => Number((Math.min(high, Math.max(low, v)) / unit).toFixed(2)) * unit;
+  const digits = unit === 1 ? 2 : 5;
+  const middles = sorted.slice(1).map((v, i) => (v + sorted[i]) / 2);
+  return [...new Set((middles.length ? middles : sorted).map(v => Number(round(v).toFixed(digits))))];
+}
+
+function median(values) {
+  const v = [...values].sort((a, b) => a - b), m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+/* The typical step from still to walking puts both signals on one scale. Medians keep a few
+ * extreme scores, such as a router switching antennas, from setting it. */
+function scale(steps, value) {
+  return Math.abs(median(steps.walk.map(value)) - median([...steps.empty, ...steps.still].map(value))) || 1;
+}
+
+/* How well one signal separates with its own cut: its error alone, and the distance to the
+ * nearest window that it judges correctly. */
+function judgeCut(steps, value, cut, unit) {
+  const quiet = [...steps.empty, ...steps.still];
+  const wrong = quiet.filter(w => value(w) >= cut).length / quiet.length
+    + steps.walk.filter(w => value(w) < cut).length / steps.walk.length;
+  let gap = Infinity;
+  for (const w of quiet) if (value(w) < cut) gap = Math.min(gap, cut - value(w));
+  for (const w of steps.walk) if (value(w) >= cut) gap = Math.min(gap, value(w) - cut);
+  return { cut, wrong, gap: gap / unit };
+}
+
+/* Best thresholds for each mode: fewest errors. Equally good pairs are common, because one
+ * signal can hide a useless cut of the other, so the cuts must then separate well on their
+ * own, and last lie far from the nearest windows so that small changes do not flip them. */
+function suggest(steps) {
+  const all = [...steps.empty, ...steps.still, ...steps.walk];
+  const score = w => w.score, csi = w => w.csi;
+  const scoreScale = scale(steps, score), csiScale = scale(steps, csi);
+  const scoreCuts = cuts(all.map(score), 1, 0.05, 5).map(cut => judgeCut(steps, score, cut, scoreScale));
+  const csiCuts = cuts(all.map(csi), 0.001, 0.0001, 0.1).map(cut => judgeCut(steps, csi, cut, csiScale));
+  const better = (a, b) => {
+    for (const key of ["error", "wrong"]) if (Math.abs(a[key] - b[key]) > 1e-9) return a[key] < b[key];
+    return a.gap > b.gap;
+  };
+  const options = CAL.modes.map(mode => {
+    let best = null;
+    for (const r of scoreCuts) {
+      for (const c of mode === "rssi" ? csiCuts.slice(0, 1) : csiCuts) {
+        const rule = { mode, threshold_db: r.cut, csi_threshold: c.cut };
+        const counts = tally(rule, steps);
+        const option = { rule, counts, error: counts.error,
+                         wrong: mode === "rssi" ? r.wrong : r.wrong + c.wrong,
+                         gap: mode === "rssi" ? r.gap : r.gap + c.gap };
+        if (!best || better(option, best)) best = option;
+      }
+    }
+    return best;
+  });
+  const best = options.reduce((a, b) => b.error < a.error - 1e-9 ? b : a);
+  return { options, best, separable: best.error <= CAL.max_error };
+}
+
+/* A step is timed by the board's own clock, so a page that sleeps (a locked phone) can still
+ * pick the right windows out of the two minutes the board remembers. */
+function beginStep(status) {
+  const last = status.windows.length ? status.windows[status.windows.length - 1].t : 0;
+  // The window after the last reported one is already running; start with the first after the lead time.
+  const from = last + CAL.window_s * (2 + Math.ceil(CAL.lead_s / CAL.window_s));
+  return { from, to: from + CAL.windows * CAL.window_s, uptime: status.uptime_s, began: status.uptime_s,
+           windows: new Map() };
+}
+
+function completeWindows(step) {
+  return [...step.windows.values()].filter(win => win.score !== null);
+}
+
+/* Returns lead, recording, done, or why the step failed: restarted, sparse. */
+function collectStep(step, status) {
+  if (status.uptime_s < step.uptime) return "restarted";
+  step.uptime = status.uptime_s;
+  for (const win of status.windows) if (win.t >= step.from && win.t < step.to) step.windows.set(win.t, win);
+  const last = status.windows.length ? status.windows[status.windows.length - 1].t : 0;
+  if (last >= step.to - CAL.window_s) return completeWindows(step).length >= CAL.min_complete ? "done" : "sparse";
+  return last >= step.from - CAL.window_s ? "recording" : "lead";
+}
+</script>
 <script>
 const STATES = {
   waiting: ["等待資料", "--waiting"], idle: ["沒有人走動", "--idle"],
@@ -177,6 +345,7 @@ function renderState(d) {
 const csiUnits = v => v * 1000;  // CSI scores are shown in units of 0.001
 
 const PAD = 6;
+const TOP = 5;  // charts reach at most this many thresholds; higher scores stop at the edge
 
 /* One column per window, newest at the right; column(win) gives the bar's height (0-1) and colour. */
 function drawColumns(svg, windows, column) {
@@ -197,9 +366,10 @@ function drawColumns(svg, windows, column) {
 }
 
 function drawScores(svg, windows, value, threshold) {
-  const top = Math.max(threshold * 2, ...windows.map(x => x.score === null ? 0 : value(x)));
+  const highest = Math.max(threshold * 2, ...windows.map(x => x.score === null ? 0 : value(x)));
+  const top = Math.min(highest, threshold * TOP);
   drawColumns(svg, windows, win => ({
-    size: value(win) / top, color: value(win) >= threshold ? "--over" : "--under",
+    size: Math.min(value(win) / top, 1), color: value(win) >= threshold ? "--over" : "--under",
   }));
   const w = svg.clientWidth, h = svg.clientHeight;
   const y = h - PAD - (threshold / top) * (h - 2 * PAD);
@@ -317,6 +487,7 @@ function render(d) {
   renderChart(d);
   renderEvents(d);
   renderStats(d);
+  updateCalibration(d);
   if (!formLoaded) { fillForm(d.settings); formLoaded = true; }
 }
 
@@ -331,21 +502,232 @@ async function poll() {
   setTimeout(poll, 1000);
 }
 
+async function postSettings(fields) {
+  const r = await fetch("/api/settings", { method: "POST", body: new URLSearchParams(fields) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+/* ---- calibration ---- */
+
+const STEPS = ["empty", "still", "walk"];
+const STEP_NAMES = { empty: "空房", still: "靜坐", walk: "走動" };
+const MODE_NAMES = { both: "RSSI 和 CSI 都達門檻", either: "RSSI 或 CSI 達門檻", rssi: "只看 RSSI" };
+const STEP_FAILURES = {
+  restarted: () => "板子重開機了，請重錄這一步。",
+  sparse: n => `資料不足，只有 ${n}/${CAL.windows} 個完整視窗，請重錄。`,
+};
+const stepRow = name => document.querySelector(`.cal-step[data-step="${name}"]`);
+// recorded: finished steps; running: {name, step}; before: settings replaced by 套用建議
+const cal = { verify: false, recorded: {}, notes: {}, running: null, result: null, before: null, message: "" };
+
+function thresholdText(rule) {
+  return rule.mode === "rssi" ? `RSSI ${rule.threshold_db} dB`
+    : `RSSI ${rule.threshold_db} dB、CSI ${+csiUnits(rule.csi_threshold).toFixed(3)}`;
+}
+
+function countText(c) {
+  return `漏掉 ${c.missed}/${c.walk} 個走動視窗，誤報 ${c.alarms.empty + c.alarms.still}/${c.quiet} 個`;
+}
+
+function resetCalibration(verify) {
+  Object.assign(cal, { verify, recorded: {}, notes: {}, running: null, result: null, message: "" });
+  if (!verify) cal.before = null;
+  renderCalibration(latest);
+}
+
+function toggleStep(name) {
+  if (!latest) return;
+  cal.message = "";
+  if (cal.running) {  // the running step's button cancels it
+    cal.running = null;
+    cal.notes[name] = "已取消。";
+  } else {
+    delete cal.recorded[name];
+    delete cal.notes[name];
+    cal.result = null;
+    cal.running = { name, step: beginStep(latest), phase: "lead" };
+  }
+  renderCalibration(latest);
+}
+
+function updateCalibration(d) {
+  const run = cal.running;
+  if (run) {
+    run.phase = collectStep(run.step, d);
+    const windows = completeWindows(run.step);
+    if (run.phase === "done") {
+      cal.recorded[run.name] = windows;
+      cal.notes[run.name] = `完成，中位數 RSSI ${median(windows.map(w => w.score)).toFixed(3)} dB、`
+        + `CSI ${csiUnits(median(windows.map(w => w.csi))).toFixed(2)}`;
+    } else if (STEP_FAILURES[run.phase]) {
+      cal.notes[run.name] = STEP_FAILURES[run.phase](windows.length);
+    }
+    if (run.phase !== "lead" && run.phase !== "recording") cal.running = null;
+    if (!cal.verify && STEPS.every(name => cal.recorded[name])) cal.result = suggest(cal.recorded);
+  }
+  renderCalibration(d);
+}
+
+function drawStrip(svg, value, cut) {
+  const left = 48, w = svg.clientWidth - left - 12, row = svg.clientHeight / STEPS.length;
+  const lists = STEPS.map(name => cal.running && cal.running.name === name
+    ? completeWindows(cal.running.step) : cal.recorded[name] || []);
+  const top = Math.min(Math.max(cut * 1.5, ...lists.flat().map(value)), cut * TOP);
+  const x = v => left + Math.min(v / top, 1) * w;
+  let parts = "";
+  lists.forEach((list, i) => {
+    const y = row * (i + 0.5);
+    parts += `<text x="10" y="${y + 5}">${STEP_NAMES[STEPS[i]]}</text>`;
+    const color = STEPS[i] === "walk" ? "--walking" : "--idle";
+    list.forEach((win, n) => {  // spread the rows a little so equal scores stay visible
+      parts += `<circle cx="${x(value(win))}" cy="${y + (n % 5 - 2) * 4}" r="4" style="fill:var(${color})" fill-opacity=".6"/>`;
+    });
+  });
+  parts += `<line x1="${x(cut)}" x2="${x(cut)}" y1="4" y2="${svg.clientHeight - 4}" style="stroke:var(--ink)" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+  svg.innerHTML = parts;
+}
+
+function resultRow(label, rule, counts, best) {
+  const tr = document.createElement("tr");
+  if (best) tr.className = "best";
+  for (const [text, detail] of [
+    [label, thresholdText(rule)], [`${counts.missed}/${counts.walk}`, ""],
+    [`${counts.alarms.empty + counts.alarms.still}/${counts.quiet}`, `空房 ${counts.alarms.empty}、靜坐 ${counts.alarms.still}`],
+  ]) {
+    const td = document.createElement("td"), small = document.createElement("small");
+    small.textContent = detail;
+    td.append(text, small);
+    tr.append(td);
+  }
+  return tr;
+}
+
+function verdictText(current) {
+  if (cal.message) return cal.message;
+  if (cal.verify) {
+    return current.error <= CAL.max_error
+      ? `驗證結果：${countText(current)}。這組設定在這個場地可以使用。`
+      : `驗證結果：${countText(current)}。錯誤偏多，建議重新校準。`;
+  }
+  const { best, separable } = cal.result;
+  if (!separable) return "走動和沒走動的分數混在一起，這個位置分不出來。請移動板子或路由器後重新校準。";
+  const next = current.error <= best.counts.error
+    ? "目前的設定在這批資料上一樣好，可以先不改，直接驗證目前設定。"
+    : "門檻是用同一批資料選的，實際會差一點，套用後請再驗證一次。";
+  return `建議用「${MODE_NAMES[best.rule.mode]}」：${countText(best.counts)}。${next}`;
+}
+
+function renderCalibration(d) {
+  if (!d) return;
+  const run = cal.running, done = STEPS.every(name => cal.recorded[name]);
+  const ready = d.windows.length > 0 && (d.state === "idle" || d.state === "walking");
+  $("cal-title").textContent = cal.verify ? "驗證目前設定" : "校準";
+  STEPS.forEach((name, i) => {
+    const row = stepRow(name), button = row.querySelector("button"), bar = row.querySelector("progress");
+    const mine = run && run.name === name;
+    let text = cal.notes[name] || "還沒錄";
+    if (mine && d.state === "no_sensing") text = "感測中斷，等待恢復";
+    else if (mine && run.phase === "lead") {
+      text = `請準備，約 ${Math.max(1, CAL.lead_s - (d.uptime_s - run.step.began))} 秒後開始錄`;
+    } else if (mine) text = `錄製中，${run.step.windows.size}/${CAL.windows} 個視窗`;
+    row.querySelector("[data-status]").textContent = text;
+    bar.hidden = !mine;
+    bar.value = mine ? run.step.windows.size : 0;
+    button.textContent = mine ? "取消" : cal.recorded[name] ? "重錄" : "開始";
+    button.className = mine || cal.recorded[name] ? "plain" : "";
+    button.disabled = !mine && (!!run || !ready || (i > 0 && !cal.recorded[STEPS[i - 1]]));
+  });
+
+  const { mode, threshold_db, csi_threshold } = d.settings;
+  const currentRule = { mode, threshold_db, csi_threshold };
+  const offer = cal.result && cal.result.separable && !cal.before;
+  const rule = offer ? cal.result.best.rule : currentRule;
+  const which = offer ? "建議門檻" : "目前門檻";
+  $("cal-plots").hidden = !run && !Object.keys(cal.recorded).length;
+  if (!$("cal-plots").hidden) {
+    const csiCut = rule.mode === "rssi" ? csi_threshold : rule.csi_threshold;
+    drawStrip($("cal-rssi"), w => w.score, rule.threshold_db);
+    drawStrip($("cal-csi"), w => csiUnits(w.csi), csiUnits(csiCut));
+    $("cal-rssi-cut").textContent = `虛線：${which} ${rule.threshold_db} dB`;
+    $("cal-csi-cut").textContent = rule.mode === "rssi" ? `虛線：目前門檻 ${+csiUnits(csiCut).toFixed(3)}（不參與判定）`
+      : `虛線：${which} ${+csiUnits(csiCut).toFixed(3)}`;
+  }
+
+  $("cal-table").hidden = !done;
+  if (done) {
+    const current = tally(currentRule, cal.recorded);
+    const rows = [resultRow(`目前設定：${MODE_NAMES[mode]}`, currentRule, current, false)];
+    if (cal.result) {
+      for (const o of cal.result.options) {
+        const best = cal.result.separable && o === cal.result.best;
+        rows.push(resultRow(MODE_NAMES[o.rule.mode] + (best ? "（建議）" : ""), o.rule, o.counts, best));
+      }
+    }
+    $("cal-table").tBodies[0].replaceChildren(...rows);
+    setText("cal-verdict", verdictText(current));
+  } else {
+    setText("cal-verdict", cal.message);
+  }
+  $("cal-apply").hidden = !offer;
+  $("cal-undo").hidden = !cal.before;
+  $("cal-verify").hidden = cal.verify;
+  $("cal-restart").hidden = !cal.verify && !Object.keys(cal.recorded).length;
+  for (const id of ["cal-apply", "cal-undo", "cal-verify", "cal-restart"]) $(id).disabled = !!run;
+}
+
+function setText(id, text) {  // leave unchanged text alone so screen readers do not repeat it
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
+async function applyRule(rule, message) {
+  const { mode, threshold_db, csi_threshold } = latest.settings;
+  const fields = { mode: rule.mode, threshold: rule.threshold_db };
+  if (rule.mode !== "rssi") fields.csi_threshold = rule.csi_threshold;  // unused by rssi, so left as it is
+  try {
+    const d = await postSettings(fields);
+    cal.message = message;
+    form.mode.value = d.settings.mode;
+    form.threshold.value = d.settings.threshold_db;
+    form.csi_threshold.value = +csiUnits(d.settings.csi_threshold).toFixed(3);
+    render(d);
+    return { mode, threshold_db, csi_threshold };
+  } catch (e) {
+    cal.message = `沒有套用：${e.message || "連不到板子"}。`;
+    renderCalibration(latest);
+    return null;
+  }
+}
+
+for (const name of STEPS) stepRow(name).querySelector("button").addEventListener("click", () => toggleStep(name));
+$("cal-verify").addEventListener("click", () => resetCalibration(true));
+$("cal-restart").addEventListener("click", () => resetCalibration(false));
+$("cal-apply").addEventListener("click", async () => {
+  const rule = cal.result.best.rule;
+  const old = latest.settings;
+  cal.before = await applyRule(rule, `已套用「${MODE_NAMES[rule.mode]}」，${thresholdText(rule)}。`
+    + `原本是「${MODE_NAMES[old.mode]}」，${thresholdText(old)}。請再驗證一次。`);
+  renderCalibration(latest);
+});
+$("cal-undo").addEventListener("click", async () => {
+  const undone = await applyRule(cal.before, `已改回「${MODE_NAMES[cal.before.mode]}」，${thresholdText(cal.before)}。`);
+  if (undone) cal.before = null;
+  renderCalibration(latest);
+});
+
 form.quiet.addEventListener("input", quietHint);
 form.addEventListener("submit", async ev => {
   ev.preventDefault();
   const button = form.querySelector("button");
   button.disabled = true;
   $("saved").textContent = "儲存中";
-  const body = new URLSearchParams({
+  const fields = {
     mode: form.mode.value, threshold: form.threshold.value,
     csi_threshold: form.csi_threshold.value / 1000, quiet: form.quiet.value,
     trigger: form.trigger.checked ? 1 : 0, usb_csi: form.usb_csi.checked ? 1 : 0,
-  });
+  };
   try {
-    const r = await fetch("/api/settings", { method: "POST", body });
-    if (!r.ok) throw new Error(await r.text());
-    const d = await r.json();
+    const d = await postSettings(fields);
     fillForm(d.settings);
     render(d);
     $("saved").textContent = "已儲存，重開機後也會保留。先前視窗的最後判定不會重算。";
